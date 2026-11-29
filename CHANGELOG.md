@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+* Parser: load the content of items whose `href` contains `./` or `../`,
+  such as `../images/cover.png`. They used to come back with an empty
+  `content`. A path that climbs above the root of the archive names no entry.
+* Parser: raise an exception that says what is wrong when the input is not an
+  EPUB. A file that is not a ZIP archive raises `ArgumentError`, a directory
+  or an unreadable file raises `File.Error`, and a container pointing at a
+  package document missing from the archive raises `RuntimeError`. These
+  used to surface as `UndefinedFunctionError`, `MatchError`, or an
+  `ArgumentError` about `raise/1`.
+* Parser: find a package document whose path is percent-encoded in
+  `META-INF/container.xml`, such as `my%20dir/package.opf`.
+* Parser: read the text around a child element of a metadata element.
+  `<dc:title>Foo <b>bar</b> baz</dc:title>` was cut to `Foo bar`.
+* Parser: ignore `meta` elements carrying `refines` when reading `source`
+  and `modified`. They describe another element, and one placed before
+  `dc:source` used to replace its value.
+* Parser: use the NCX of an EPUB 2 package whose spine does not name it,
+  when the manifest holds exactly one. `toc` used to be empty.
+* Parser: treat only `version="3"` and `version="3.x"` as EPUB 3.
+
+### Changed
+
+* **BUPE.parse/2** raises `ArgumentError` when `:content` is not a boolean.
+  Any value other than `false`, including `nil`, used to load the content.
+
 ## v0.9.0 (2026-11-29)
 
 ### Added
