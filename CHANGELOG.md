@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+* Embed the default stylesheet and the `META-INF` files in the compiled
+  module. They were read from the source tree every time an EPUB was built,
+  so the `bupe` escript and releases crashed with `File.Error` once that tree
+  was gone.
+* Escape XML special characters in the generated package document, NCX,
+  navigation document, and title page. A title such as `Tom & Jerry` used to
+  produce an EPUB that reading systems, and **BUPE.parse/1** itself, could
+  not read. If you were escaping metadata yourself before passing it to
+  **BUPE.build/3**, stop doing so or it will now be escaped twice.
+* Raise `ArgumentError` when two files share a base name (for example
+  `part1/index.xhtml` and `part2/index.xhtml`). Files are stored under their
+  base name, so one silently replaced the other inside the archive.
+* Infer the media type of `.htm` pages; the manifest carried an empty
+  `media-type` for them.
+* Parser: return `pages` in reading order, spine entries first and then any
+  content document the spine does not reference. They used to come back in
+  reverse manifest order. Other resources (`images`, `styles`, ...) now keep
+  the manifest order.
+* Parser: keep the first value of a repeated metadata element such as
+  `dc:creator` or `dc:title` (the primary one) instead of the last, and use
+  the `dc:identifier` referenced by the package `unique-identifier`.
+* Parser: read the whole text of a metadata element, trimmed, and ignore
+  empty elements. An empty element used to pick up the surrounding
+  whitespace, and text around a CDATA section was cut short.
+* Parser: load the content of items whose `href` is percent-encoded, such as
+  `my%20page.xhtml`.
+* Parser: find the navigation document of packages declaring `version="3.1"`,
+  and no longer crash on EPUB 2 packages whose spine does not name the NCX.
+* CLI: report unknown options, options missing their value, extra positional
+  arguments, and builder failures, exiting with a non-zero status. The first
+  two were silently ignored, and the last two crashed or exited with `0`.
+
+### Changed
+
+* CLI: the metadata options that happened to work (`--creator`,
+  `--publisher`, `--identifier`, ...) are now declared and listed by
+  `bupe --help`.
+
 ## v0.8.1 (2026-08-17)
 
 ### Fixed
