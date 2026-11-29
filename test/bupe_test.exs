@@ -693,6 +693,77 @@ defmodule BUPETest do
     end
 
     @tag :tmp_dir
+    test "reads a package document that uses a prefix for its own namespace", %{tmp_dir: tmp_dir} do
+      prefixed = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <opf:package xmlns:opf="http://www.idpf.org/2007/opf" unique-identifier="bookid" version="3.0">
+        <opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="bookid">urn:uuid:123</dc:identifier>
+          <dc:title>Prefixed</dc:title>
+          <dc:language>fr</dc:language>
+          <opf:meta property="dcterms:modified">2020-01-01T00:00:00Z</opf:meta>
+        </opf:metadata>
+        <opf:manifest>
+          <opf:item id="p" href="p.xhtml" media-type="application/xhtml+xml"/>
+          <opf:item id="toc" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+        </opf:manifest>
+        <opf:spine><opf:itemref idref="p"/></opf:spine>
+      </opf:package>
+      """
+
+      result = parse_package(tmp_dir, prefixed, [{"p.xhtml", "PAGE"}, {"toc.xhtml", "NAV"}])
+
+      assert %BUPE.Config{title: "Prefixed", identifier: "urn:uuid:123", language: "fr"} = result
+      assert result.modified == "2020-01-01T00:00:00Z"
+      assert [%BUPE.Item{id: "p", content: "PAGE"}, %BUPE.Item{id: "toc"}] = result.pages
+      assert [%BUPE.Item{id: "toc", content: "NAV"}] = result.toc
+      assert [%{idref: "p"}] = result.nav
+    end
+
+    @tag :tmp_dir
+    test "reads Dublin Core elements under any prefix", %{tmp_dir: tmp_dir} do
+      document = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="bookid" version="3.0">
+        <metadata xmlns:dublin="http://purl.org/dc/elements/1.1/">
+          <dublin:identifier id="bookid">urn:uuid:123</dublin:identifier>
+          <dublin:title>Other prefix</dublin:title>
+          <dublin:creator>Jane</dublin:creator>
+        </metadata>
+        <manifest/>
+        <spine/>
+      </package>
+      """
+
+      result = parse_package(tmp_dir, document)
+
+      assert %BUPE.Config{title: "Other prefix", creator: "Jane"} = result
+      assert result.identifier == "urn:uuid:123"
+    end
+
+    @tag :tmp_dir
+    test "leaves the language and the version empty when the package omits them",
+         %{tmp_dir: tmp_dir} do
+      document = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="bookid">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="bookid">urn:uuid:123</dc:identifier>
+          <dc:title>Bare</dc:title>
+        </metadata>
+        <manifest/>
+        <spine/>
+      </package>
+      """
+
+      result = parse_package(tmp_dir, document)
+
+      assert result.title == "Bare"
+      assert result.language == nil
+      assert result.version == nil
+    end
+
+    @tag :tmp_dir
     test "resolves ./ and ../ in hrefs against the package document", %{tmp_dir: tmp_dir} do
       manifest = """
       <item id="up" href="../images/up.png" media-type="image/png"/>

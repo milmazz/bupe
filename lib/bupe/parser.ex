@@ -3,6 +3,9 @@ defmodule BUPE.Parser do
 
   alias BUPE.Config
 
+  require Record
+  Record.defrecordp(:zip_file, Record.extract(:zip_file, from_lib: "stdlib/include/zip.hrl"))
+
   # Extracting entries from a binary is about twice as fast as extracting them
   # from a file, so the archive is read into memory first. Larger archives,
   # typically those carrying audio or video the parser does not return, are
@@ -194,7 +197,9 @@ defmodule BUPE.Parser do
         raise "rootfile #{root_file} is missing"
 
       path ->
-        initial = %Config{title: nil, pages: nil}
+        # The defaults of the struct are meant for building. Left in place,
+        # a book that declares no language would be reported as English.
+        initial = %Config{title: nil, pages: nil, language: nil, version: nil}
 
         case Saxy.parse_string(found[path], BUPE.Parser.RootFileHandler, initial) do
           {:ok, config} -> {:ok, path, config}
@@ -210,9 +215,13 @@ defmodule BUPE.Parser do
   end
 
   defp extract_files(archive, files) when is_list(files) do
-    file_list = Enum.map(files, &if(is_binary(&1), do: String.to_charlist(&1), else: &1))
+    # `:zip` compares every entry of the archive with every name of a
+    # `:file_list`, so the time grows with the square of the number of files.
+    # A filter over a set does the same in one pass.
+    wanted = MapSet.new(files, &if(is_binary(&1), do: String.to_charlist(&1), else: &1))
+    wanted? = &MapSet.member?(wanted, zip_file(&1, :name))
 
-    case :zip.extract(archive, [{:file_list, file_list}, :memory]) do
+    case :zip.extract(archive, [{:file_filter, wanted?}, :memory]) do
       {:ok, content} ->
         content
 

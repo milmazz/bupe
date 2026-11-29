@@ -27,6 +27,50 @@ defmodule BUPE.Parser.RootFileHandler do
     ]
   ]
 
+  @opf_namespace "http://www.idpf.org/2007/opf"
+  @dc_namespace "http://purl.org/dc/elements/1.1/"
+
+  # Element names are matched below as `package`, `item`, `dc:title`, ...,
+  # which is how nearly every package document spells them. A document may
+  # bind the two namespaces to other prefixes (`<opf:package>`,
+  # `<dcterms:title>`), so names are brought to that spelling first.
+  @impl true
+  def handle_event(:start_element, {name, attributes}, state) do
+    state = bind_prefixes(state, attributes)
+
+    event(:start_element, {canonical_name(name, state.prefixes), attributes}, state)
+  end
+
+  def handle_event(:end_element, name, state),
+    do: event(:end_element, canonical_name(name, state.prefixes), state)
+
+  def handle_event(type, data, state), do: event(type, data, state)
+
+  defp bind_prefixes(state, attributes) do
+    prefixes =
+      Enum.reduce(attributes, state.prefixes, fn
+        {"xmlns:" <> prefix, namespace}, prefixes -> Map.put(prefixes, prefix, namespace)
+        _attribute, prefixes -> prefixes
+      end)
+
+    %{state | prefixes: prefixes}
+  end
+
+  defp canonical_name(name, prefixes) when map_size(prefixes) > 0 do
+    with [prefix, local] <- String.split(name, ":", parts: 2),
+         namespace when namespace != nil <- Map.get(prefixes, prefix) do
+      case namespace do
+        @opf_namespace -> local
+        @dc_namespace -> "dc:" <> local
+        _other -> name
+      end
+    else
+      _ -> name
+    end
+  end
+
+  defp canonical_name(name, _prefixes), do: name
+
   # State:
   #
   # * `parent` - the package section being read (`metadata`, `manifest` or `spine`)
@@ -35,7 +79,8 @@ defmodule BUPE.Parser.RootFileHandler do
   # * `field` - the metadata element being read, as `{key, id, text, depth}`,
   #   where `depth` counts the child elements still open inside it
   # * `seen` - metadata keys already read from the document
-  def handle_event(:start_document, _prolog, %BUPE.Config{} = config) do
+  # * `prefixes` - namespace prefixes declared so far, by prefix
+  defp event(:start_document, _prolog, %BUPE.Config{} = config) do
     state = %{
       config: config,
       parent: nil,
@@ -43,23 +88,24 @@ defmodule BUPE.Parser.RootFileHandler do
       spine: [],
       ncx: [],
       field: nil,
-      seen: MapSet.new()
+      seen: MapSet.new(),
+      prefixes: %{}
     }
 
     {:ok, state}
   end
 
-  def handle_event(:end_document, _data, state), do: {:ok, state.config}
+  defp event(:end_document, _data, state), do: {:ok, state.config}
 
   # START ELEMENT
   #
   # A metadata element should hold only text. When it holds a child element,
   # the text of the child and the text after it still belong to the value.
-  def handle_event(:start_element, _element, %{field: {key, id, text, depth}} = state) do
+  defp event(:start_element, _element, %{field: {key, id, text, depth}} = state) do
     {:ok, %{state | field: {key, id, text, depth + 1}}}
   end
 
-  def handle_event(:start_element, {"package", attributes}, state) do
+  defp event(:start_element, {"package", attributes}, state) do
     attributes =
       attributes
       |> Enum.filter(&match?({k, _} when k in @package_attributes, &1))
@@ -72,25 +118,25 @@ defmodule BUPE.Parser.RootFileHandler do
     {:ok, %{state | config: struct(state.config, attributes)}}
   end
 
-  def handle_event(:start_element, {element, _attributes}, state)
-      when element in ~w(metadata manifest), do: {:ok, %{state | parent: element}}
+  defp event(:start_element, {element, _attributes}, state)
+       when element in ~w(metadata manifest), do: {:ok, %{state | parent: element}}
 
-  def handle_event(:start_element, {"spine", attributes}, state) do
+  defp event(:start_element, {"spine", attributes}, state) do
     {:ok, %{state | config: legacy_toc(state, attributes), parent: "spine"}}
   end
 
-  def handle_event(
-        :start_element,
-        {"dc:" <> dcterm, attributes},
-        %{parent: "metadata"} = state
-      )
-      when dcterm in @dcterms do
+  defp event(
+         :start_element,
+         {"dc:" <> dcterm, attributes},
+         %{parent: "metadata"} = state
+       )
+       when dcterm in @dcterms do
     {:ok, %{state | field: {String.to_atom(dcterm), attribute(attributes, "id"), [], 0}}}
   end
 
   # A `meta` with `refines` describes another element (the file-as form of an
   # author, the source of a single identifier), not the publication.
-  def handle_event(:start_element, {"meta", attributes}, %{parent: "metadata"} = state) do
+  defp event(:start_element, {"meta", attributes}, %{parent: "metadata"} = state) do
     with nil <- attribute(attributes, "refines"),
          "dcterms:" <> dcterm when dcterm in @meta_dcterms <- attribute(attributes, "property") do
       {:ok, %{state | field: {String.to_atom(dcterm), nil, [], 0}}}
@@ -99,7 +145,7 @@ defmodule BUPE.Parser.RootFileHandler do
     end
   end
 
-  def handle_event(:start_element, {"item", attributes}, %{parent: "manifest"} = state) do
+  defp event(:start_element, {"item", attributes}, %{parent: "manifest"} = state) do
     attributes =
       attributes
       |> Enum.filter(&match?({k, _} when k in @item_attributes, &1))
@@ -121,7 +167,7 @@ defmodule BUPE.Parser.RootFileHandler do
     {:ok, %{state | items: [attributes | state.items], config: config}}
   end
 
-  def handle_event(:start_element, {"itemref", attributes}, %{parent: "spine"} = state) do
+  defp event(:start_element, {"itemref", attributes}, %{parent: "spine"} = state) do
     attributes =
       attributes
       |> Enum.filter(&match?({k, _} when k in @itemref_attributes, &1))
@@ -131,24 +177,24 @@ defmodule BUPE.Parser.RootFileHandler do
   end
 
   # END ELEMENT
-  def handle_event(:end_element, _name, %{field: {key, id, text, 0}} = state) do
+  defp event(:end_element, _name, %{field: {key, id, text, 0}} = state) do
     value = text |> IO.iodata_to_binary() |> String.trim()
 
     {:ok, put_metadata(%{state | field: nil}, key, id, value)}
   end
 
-  def handle_event(:end_element, _name, %{field: {key, id, text, depth}} = state) do
+  defp event(:end_element, _name, %{field: {key, id, text, depth}} = state) do
     {:ok, %{state | field: {key, id, text, depth - 1}}}
   end
 
-  def handle_event(:end_element, "spine", %{parent: "spine"} = state) do
+  defp event(:end_element, "spine", %{parent: "spine"} = state) do
     nav = Enum.reverse(state.spine)
     pages = state.config.pages |> List.wrap() |> order_by_spine(nav)
 
     {:ok, %{state | parent: nil, spine: [], config: struct(state.config, nav: nav, pages: pages)}}
   end
 
-  def handle_event(:end_element, "manifest", %{parent: "manifest"} = state) do
+  defp event(:end_element, "manifest", %{parent: "manifest"} = state) do
     items = Enum.reverse(state.items)
 
     resources =
@@ -161,7 +207,7 @@ defmodule BUPE.Parser.RootFileHandler do
     {:ok, %{state | parent: nil, items: [], ncx: ncx, config: struct(state.config, resources)}}
   end
 
-  def handle_event(:end_element, "metadata", %{parent: "metadata"} = state) do
+  defp event(:end_element, "metadata", %{parent: "metadata"} = state) do
     {:ok, %{state | parent: nil}}
   end
 
@@ -169,12 +215,12 @@ defmodule BUPE.Parser.RootFileHandler do
   #
   # The text of an element can arrive in several events (for example around a
   # CDATA section), so it is collected until the element ends.
-  def handle_event(event, chars, %{field: {key, id, text, depth}} = state)
-      when event in [:characters, :cdata] do
+  defp event(event, chars, %{field: {key, id, text, depth}} = state)
+       when event in [:characters, :cdata] do
     {:ok, %{state | field: {key, id, [text, chars], depth}}}
   end
 
-  def handle_event(_, _, state) do
+  defp event(_, _, state) do
     {:ok, state}
   end
 
