@@ -66,21 +66,29 @@ defmodule BUPE.Parser do
     root_dir = Path.dirname(root_file)
     root_dir = if root_dir == ".", do: "", else: root_dir
 
-    entries = Enum.map(items, &{&1, archive_path(root_dir, &1.href)})
+    entries = Enum.map(items, &{&1, archive_paths(root_dir, &1.href)})
 
     content =
       epub
-      |> extract_files(Enum.map(entries, &elem(&1, 1)))
+      |> extract_files(Enum.flat_map(entries, &elem(&1, 1)))
       |> Map.new(fn {path, content} -> {to_string(path), content} end)
 
-    Enum.map(entries, fn {item, path} ->
-      struct(BUPE.Item, Map.put(item, :content, Map.get(content, path, "")))
+    Enum.map(entries, fn {item, paths} ->
+      struct(BUPE.Item, Map.put(item, :content, Enum.find_value(paths, "", &content[&1])))
     end)
   end
 
   # Manifest hrefs are URLs relative to the package document, so a file named
-  # "my page.xhtml" is referenced as "my%20page.xhtml".
-  defp archive_path(root_dir, href), do: Path.join(root_dir, URI.decode(href))
+  # "my page.xhtml" is referenced as "my%20page.xhtml". Not every EPUB encodes
+  # them, so the href as written is tried after its decoded form. It is the
+  # only candidate when its escapes do not decode to UTF-8 (a Latin-1 "%E9",
+  # for example), as such a name cannot be looked up in the archive.
+  defp archive_paths(root_dir, href) do
+    decoded = URI.decode(href)
+    hrefs = if String.valid?(decoded), do: Enum.uniq([decoded, href]), else: [href]
+
+    Enum.map(hrefs, &Path.join(root_dir, &1))
+  end
 
   defp check_file(epub) do
     if File.exists?(epub) do

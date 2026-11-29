@@ -485,6 +485,54 @@ defmodule BUPETest do
     end
 
     @tag :tmp_dir
+    test "loads an entry named exactly as its percent-encoded href", %{tmp_dir: tmp_dir} do
+      manifest = ~s(<item id="p" href="my%20page.xhtml" media-type="application/xhtml+xml"/>)
+      spine = ~s(<spine><itemref idref="p"/></spine>)
+
+      result =
+        parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, spine), [
+          {"my%20page.xhtml", "PAGE"}
+        ])
+
+      assert [%BUPE.Item{href: "my%20page.xhtml", content: "PAGE"}] = result.pages
+    end
+
+    @tag :tmp_dir
+    test "prefers the decoded entry over one named as the href", %{tmp_dir: tmp_dir} do
+      manifest = ~s(<item id="p" href="my%20page.xhtml" media-type="application/xhtml+xml"/>)
+      spine = ~s(<spine><itemref idref="p"/></spine>)
+
+      result =
+        parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, spine), [
+          {"my%20page.xhtml", "RAW"},
+          {"my page.xhtml", "DECODED"}
+        ])
+
+      assert [%BUPE.Item{content: "DECODED"}] = result.pages
+    end
+
+    @tag :tmp_dir
+    test "parses hrefs whose escapes do not decode to UTF-8", %{tmp_dir: tmp_dir} do
+      manifest = """
+      <item id="a" href="caf%E9.xhtml" media-type="application/xhtml+xml"/>
+      <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+      """
+
+      spine = ~s(<spine><itemref idref="a"/><itemref idref="b"/></spine>)
+
+      result =
+        parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, spine), [
+          {"caf%E9.xhtml", "CAFE"},
+          {"b.xhtml", "B"}
+        ])
+
+      assert [
+               %BUPE.Item{href: "caf%E9.xhtml", content: "CAFE"},
+               %BUPE.Item{href: "b.xhtml", content: "B"}
+             ] = result.pages
+    end
+
+    @tag :tmp_dir
     test "finds the navigation document of any EPUB 3 revision", %{tmp_dir: tmp_dir} do
       manifest = """
       <item id="p" href="p.xhtml" media-type="application/xhtml+xml"/>
