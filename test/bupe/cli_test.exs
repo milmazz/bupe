@@ -9,6 +9,24 @@ defmodule BUPE.CLITest do
     {:ok, name}
   end
 
+  # Runs a command line that must be rejected: returns what it wrote to
+  # stderr, after checking the exit status and that stdout stayed empty.
+  defp usage_failure(args) do
+    stdout =
+      capture_io(fn ->
+        stderr =
+          capture_io(:stderr, fn ->
+            assert catch_exit(CLI.main(args, &builder/3)) == {:shutdown, 1}
+          end)
+
+        send(self(), {:stderr, stderr})
+      end)
+
+    assert stdout == ""
+    assert_received {:stderr, stderr}
+    stderr
+  end
+
   test "minimum command-line options" do
     fun = fn ->
       CLI.main(["sample", "--page", "egg.xhtml"], &builder/3)
@@ -18,19 +36,14 @@ defmodule BUPE.CLITest do
   end
 
   test "at least one page is required" do
-    fun = fn ->
-      CLI.main(["sample"])
-    end
+    output = usage_failure(["sample"])
 
-    assert catch_exit(capture_io(fun)) == {:shutdown, 1}
+    assert output =~ "At least one page is required"
+    assert output =~ "Usage:\n"
   end
 
   test "too few arguments" do
-    fun = fn ->
-      CLI.main(["--page", "egg.xhtml"])
-    end
-
-    assert catch_exit(capture_io(fun)) == {:shutdown, 1}
+    assert usage_failure(["--page", "egg.xhtml"]) =~ "Too few arguments"
   end
 
   test "version" do
@@ -72,33 +85,21 @@ defmodule BUPE.CLITest do
   end
 
   test "rejects more than one title" do
-    output =
-      capture_io(fn ->
-        assert catch_exit(CLI.main(~w(first second --page egg.xhtml), &builder/3)) ==
-                 {:shutdown, 1}
-      end)
+    output = usage_failure(~w(first second --page egg.xhtml))
 
     assert output =~ "Too many arguments"
     assert output =~ "Usage:\n"
   end
 
   test "rejects unknown options" do
-    output =
-      capture_io(fn ->
-        assert catch_exit(CLI.main(~w(sample --page egg.xhtml --pge ham.xhtml), &builder/3)) ==
-                 {:shutdown, 1}
-      end)
+    output = usage_failure(~w(sample --page egg.xhtml --pge ham.xhtml))
 
     assert output =~ "--pge"
     assert output =~ "Usage:\n"
   end
 
   test "rejects options that are missing their value" do
-    output =
-      capture_io(fn ->
-        assert catch_exit(CLI.main(~w(sample --page egg.xhtml --language), &builder/3)) ==
-                 {:shutdown, 1}
-      end)
+    output = usage_failure(~w(sample --page egg.xhtml --language))
 
     assert output =~ "--language"
   end
@@ -112,7 +113,19 @@ defmodule BUPE.CLITest do
                  {:shutdown, 1}
       end)
 
-    assert output =~ "enoent"
+    assert output =~ "could not write sample.epub: no such file or directory"
+  end
+
+  test "reports a failure that is not a file system reason as it is" do
+    failing_builder = fn _config, _name, _opts -> {:error, {:unexpected, 42}} end
+
+    output =
+      capture_io(:stderr, fn ->
+        assert catch_exit(CLI.main(~w(sample --page egg.xhtml), failing_builder)) ==
+                 {:shutdown, 1}
+      end)
+
+    assert output =~ "{:unexpected, 42}"
   end
 
   describe "input the builder rejects" do
@@ -151,6 +164,17 @@ defmodule BUPE.CLITest do
 
       assert stderr =~ "Could not generate the EPUB"
       assert stderr =~ "index.xhtml"
+    end
+
+    @tag :tmp_dir
+    test "reports an output path that cannot be written", %{tmp_dir: tmp_dir} do
+      page = write_page(tmp_dir, "page.xhtml")
+      output = Path.join(page, "out.epub")
+
+      stderr = failing_run(["sample", "-p", page, "-o", output])
+
+      assert stderr =~ "Could not generate the EPUB: could not write #{output}: "
+      refute stderr =~ "EXIT"
     end
 
     @tag :tmp_dir
