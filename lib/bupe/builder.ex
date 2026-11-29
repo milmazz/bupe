@@ -225,9 +225,10 @@ defmodule BUPE.Builder do
 
   defp check_identifier(config), do: config
 
-  # The container format (OCF) keeps some characters out of file names, mostly
-  # the ones a file system or a URL gives a meaning to. A reading system may
-  # refuse an archive that has them, and EPUBCheck reports it (PKG-009).
+  # The container format keeps some characters out of file names, mostly the
+  # ones a file system gives a meaning to (EPUB 3.3, "File paths and file
+  # names"). A reading system may refuse an archive that has them, and
+  # EPUBCheck reports it (PKG-009).
   defp check_file_names(config) do
     forbidden =
       config
@@ -258,9 +259,11 @@ defmodule BUPE.Builder do
   defp forbidden_character?(char) when char in 0xE000..0xF8FF, do: true
   defp forbidden_character?(char) when char in 0xFDD0..0xFDEF, do: true
   defp forbidden_character?(char) when char in 0xFFF0..0xFFFF, do: true
-  # Tags and variation selectors supplement, and both supplementary private
-  # use areas, which run to the last code point
-  defp forbidden_character?(char) when char in 0xE0000..0xE0FFF or char >= 0xF0000, do: true
+  # The two noncharacters that end every supplementary plane (U+1FFFE,
+  # U+1FFFF, ...), and both supplementary private use areas, which run to
+  # the last code point
+  defp forbidden_character?(char) when char > 0xFFFF and rem(char, 0x10000) >= 0xFFFE, do: true
+  defp forbidden_character?(char) when char >= 0xF0000, do: true
   defp forbidden_character?(_char), do: false
 
   # Every file is stored as `OEBPS/content/<base name>`, so two sources sharing
