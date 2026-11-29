@@ -76,7 +76,7 @@
     <% end %>
 
     <%= if config.logo do %>
-      <item id="cover-image" href="content/<%= escape(Path.basename(config.logo)) %>" media-type="<%= BUPE.MediaType.from_path(config.logo) %>" <%= if config.version == "3.0" do %>properties="cover-image" <% end %>/>
+      <item id="cover-image" href="<%= escape(get_content_path(config.logo)) %>" media-type="<%= BUPE.MediaType.from_path(config.logo) %>" <%= if config.version == "3.0" do %>properties="cover-image" <% end %>/>
     <% end %>
   </manifest>
   <spine toc="ncx">

@@ -11,6 +11,8 @@ defmodule BUPE.MediaTypeTest do
     assert MediaType.from_path("scripts/app.js") == "text/javascript"
     assert MediaType.from_path("images/logo.png") == "image/png"
     assert MediaType.from_path("images/photo.jpg") == "image/jpeg"
+    assert MediaType.from_path("images/photo.webp") == "image/webp"
+    assert MediaType.from_path("images/scan.bmp") == "image/bmp"
     assert MediaType.from_path("audio/intro.mp3") == "audio/mpeg"
     assert MediaType.from_path("fonts/serif.ttf") == "application/vnd.ms-opentype"
   end

@@ -370,6 +370,165 @@ defmodule BUPE.BuilderTest do
     end
   end
 
+  describe "file names that need encoding" do
+    defp files_of(epub), do: Map.new(unzip(epub), fn {name, data} -> {to_string(name), data} end)
+
+    defp copy_fixture(tmp_dir, fixture, name) do
+      path = Path.join(tmp_dir, name)
+      File.mkdir_p!(Path.dirname(path))
+      File.cp!(fixtures_dir(fixture), path)
+      path
+    end
+
+    @names [
+      "my page.xhtml",
+      "hash#tag.xhtml",
+      "100%.xhtml",
+      "a&b.xhtml",
+      "it's.xhtml",
+      "q?x.xhtml"
+    ]
+
+    @tag :tmp_dir
+    test "percent-encodes hrefs in the package, navigation and NCX documents",
+         %{tmp_dir: tmp_dir} do
+      pages = Enum.map(@names, &copy_fixture(tmp_dir, "30/bacon.xhtml", &1))
+
+      {:ok, {_name, epub}} =
+        BUPE.build(%{config() | pages: pages}, Path.join(tmp_dir, "names.epub"), [:memory])
+
+      files = files_of(epub)
+
+      for document <- ~w(OEBPS/content.opf OEBPS/nav.xhtml OEBPS/toc.ncx),
+          encoded <- ~w(my%20page hash%23tag 100%25 a%26b it%27s q%3Fx) do
+        assert files[document] =~ ~s("content/#{encoded}.xhtml"),
+               "expected #{document} to reference content/#{encoded}.xhtml"
+      end
+
+      for name <- @names do
+        assert Map.has_key?(files, "OEBPS/content/" <> name)
+      end
+    end
+
+    @tag :tmp_dir
+    test "leaves non-ASCII characters of an href as they are", %{tmp_dir: tmp_dir} do
+      page = copy_fixture(tmp_dir, "30/bacon.xhtml", "café.xhtml")
+
+      {:ok, {_name, epub}} =
+        BUPE.build(%{config() | pages: [page]}, Path.join(tmp_dir, "cafe.epub"), [:memory])
+
+      assert files_of(epub)["OEBPS/content.opf"] =~ ~s(href="content/café.xhtml")
+    end
+
+    @tag :tmp_dir
+    test "percent-encodes the logo and the stylesheets on the title page", %{tmp_dir: tmp_dir} do
+      logo = copy_fixture(tmp_dir, "logo.png", "my logo.png")
+      style = Path.join(tmp_dir, "my style.css")
+      File.write!(style, "body {}")
+
+      {:ok, {_name, epub}} =
+        BUPE.build(
+          %{config() | logo: logo, styles: [style]},
+          Path.join(tmp_dir, "title.epub"),
+          [:memory]
+        )
+
+      files = files_of(epub)
+
+      assert files["OEBPS/title.xhtml"] =~ ~s(src="content/my%20logo.png")
+      assert files["OEBPS/title.xhtml"] =~ ~s(href="content/my%20style.css")
+      assert files["OEBPS/content.opf"] =~ ~s(id="cover-image" href="content/my%20logo.png")
+    end
+
+    @tag :tmp_dir
+    test "the pages survive a build and parse round trip", %{tmp_dir: tmp_dir} do
+      names = ["café.xhtml" | @names]
+      pages = Enum.map(names, &copy_fixture(tmp_dir, "30/bacon.xhtml", &1))
+      expected = File.read!(fixtures_dir("30/bacon.xhtml"))
+
+      {:ok, {_name, epub}} =
+        BUPE.build(%{config() | pages: pages}, Path.join(tmp_dir, "trip.epub"), [:memory])
+
+      # The cover and the navigation document are pages too; they are not
+      # stored under content/.
+      parsed = Enum.filter(BUPE.parse(epub).pages, &String.starts_with?(&1.href, "content/"))
+
+      assert length(parsed) == length(names)
+      assert Enum.all?(parsed, &(&1.content == expected))
+    end
+  end
+
+  @tag :tmp_dir
+  test "infers the media type of WebP and BMP images", %{tmp_dir: tmp_dir} do
+    images =
+      for name <- ~w(picture.webp bitmap.bmp) do
+        path = Path.join(tmp_dir, name)
+        File.write!(path, <<0>>)
+        path
+      end
+
+    {:ok, {_name, epub}} =
+      BUPE.build(%{config() | images: images}, Path.join(tmp_dir, "media.epub"), [:memory])
+
+    {_, opf} = Enum.find(unzip(epub), fn {name, _} -> name == ~c"OEBPS/content.opf" end)
+
+    assert opf =~ ~s(href="content/picture.webp" media-type="image/webp")
+    assert opf =~ ~s(href="content/bitmap.bmp" media-type="image/bmp")
+  end
+
+  describe "files that would share a name in the archive" do
+    defp write_at(tmp_dir, relative, content) do
+      path = Path.join(tmp_dir, relative)
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, content)
+      path
+    end
+
+    @tag :tmp_dir
+    test "raises for an image named like a different logo file", %{tmp_dir: tmp_dir} do
+      logo = write_at(tmp_dir, "brand/pic.png", "LOGO")
+      image = write_at(tmp_dir, "photos/pic.png", "ANOTHER IMAGE")
+      config = %{config() | logo: logo, images: [image]}
+
+      assert_raise ArgumentError, ~r/pic\.png/, fn ->
+        BUPE.build(config, Path.join(tmp_dir, "logo.epub"), [:memory])
+      end
+    end
+
+    @tag :tmp_dir
+    test "raises for names that differ only by letter case", %{tmp_dir: tmp_dir} do
+      page = File.read!(fixtures_dir("30/bacon.xhtml"))
+      upper = write_at(tmp_dir, "part1/Index.xhtml", page)
+      lower = write_at(tmp_dir, "part2/index.xhtml", page)
+
+      assert_raise ArgumentError, ~r/Index\.xhtml, index\.xhtml/, fn ->
+        BUPE.build(%{config() | pages: [upper, lower]}, Path.join(tmp_dir, "case.epub"), [:memory])
+      end
+    end
+
+    @tag :tmp_dir
+    test "raises for files of different kinds", %{tmp_dir: tmp_dir} do
+      style = write_at(tmp_dir, "styles/shared.css", "body {}")
+      image = write_at(tmp_dir, "images/shared.css", "not really an image")
+      config = %{config() | styles: [style], images: [image]}
+
+      assert_raise ArgumentError, ~r/shared\.css/, fn ->
+        BUPE.build(config, Path.join(tmp_dir, "kinds.epub"), [:memory])
+      end
+    end
+  end
+
+  @tag :tmp_dir
+  test "returns the reason when the output cannot be written", %{tmp_dir: tmp_dir} do
+    not_a_directory = Path.join(tmp_dir, "file")
+    File.write!(not_a_directory, "")
+
+    # Which reason the file system gives for this one varies, so only its
+    # shape is checked: a reason from `:file`, not the crash `:zip` reports.
+    assert {:error, reason} = BUPE.build(config(), Path.join(not_a_directory, "out.epub"))
+    assert is_atom(reason)
+  end
+
   describe "archive compression" do
     # Maps each archive entry to its `{size, compressed_size}`.
     defp entry_sizes(epub) do
@@ -425,6 +584,23 @@ defmodule BUPE.BuilderTest do
 
       {size, compressed_size} = entry_sizes(epub)["OEBPS/content/old.htm"]
       assert compressed_size < size
+    end
+
+    @tag :tmp_dir
+    test "compresses text files whatever the case of their extension", %{tmp_dir: tmp_dir} do
+      page = Path.join(tmp_dir, "UPPER.XHTML")
+      File.cp!(fixtures_dir("30/bacon.xhtml"), page)
+      svg = write_file(tmp_dir, "FIGURE.SVG", String.duplicate("<circle r='1'/>", 1_000))
+      module = write_file(tmp_dir, "module.mjs", String.duplicate("export const a = 1;\n", 500))
+
+      config = %{config() | pages: [page], images: [svg], scripts: [module]}
+      {:ok, {_name, epub}} = BUPE.build(config, Path.join(tmp_dir, "case.epub"), [:memory])
+      sizes = entry_sizes(epub)
+
+      for name <- ~w(UPPER.XHTML FIGURE.SVG module.mjs) do
+        {size, compressed_size} = sizes["OEBPS/content/" <> name]
+        assert compressed_size < size, "expected #{name} to be compressed"
+      end
     end
 
     @tag :tmp_dir

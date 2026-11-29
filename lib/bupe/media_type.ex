@@ -10,6 +10,7 @@ defmodule BUPE.MediaType do
   end
 
   @media_types %{
+    "bmp" => "image/bmp",
     "css" => "text/css",
     "eot" => "application/vnd.ms-opentype",
     "gif" => "image/gif",
@@ -27,6 +28,7 @@ defmodule BUPE.MediaType do
     "svg" => "image/svg+xml",
     "ttc" => "application/vnd.ms-opentype",
     "ttf" => "application/vnd.ms-opentype",
+    "webp" => "image/webp",
     "woff" => "application/font-woff",
     "xhtml" => "application/xhtml+xml"
   }
