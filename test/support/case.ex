@@ -39,7 +39,7 @@ defmodule BUPETest.Case do
     }
   end
 
-  def build_epub(path, entries \\ []) when is_list(entries) do
+  def build_epub(path, entries \\ [], zip_options \\ []) when is_list(entries) do
     files =
       [{"mimetype", "application/epub+zip"}]
       |> Enum.concat(entries)
@@ -47,7 +47,7 @@ defmodule BUPETest.Case do
         {to_charlist(name), content}
       end)
 
-    case :zip.create(to_charlist(path), files) do
+    case :zip.create(to_charlist(path), files, zip_options) do
       {:ok, _} -> path
       {:error, reason} -> raise reason
     end

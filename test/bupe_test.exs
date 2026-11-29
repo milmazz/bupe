@@ -223,6 +223,31 @@ defmodule BUPETest do
     end
 
     @tag :tmp_dir
+    test "parses archives too large to be read into memory at once", %{tmp_dir: tmp_dir} do
+      # An uncompressed 51 MB entry pushes the archive over the size up to
+      # which the parser loads the whole file.
+      padding = :binary.copy(<<0>>, 51 * 1024 * 1024)
+
+      path =
+        tmp_dir
+        |> Path.join("large.epub")
+        |> build_epub(
+          [
+            {"META-INF/container.xml", container_xml("OEBPS/content.opf")},
+            {"OEBPS/content.opf", opf_with_assets()},
+            {"OEBPS/content/page.xhtml", "<html><head><title>Page</title></head></html>"},
+            {"OEBPS/audio/padding.bin", padding}
+          ],
+          compress: []
+        )
+
+      assert File.stat!(path).size > 50 * 1024 * 1024
+
+      assert %BUPE.Config{title: "Sample", pages: [page]} = BUPE.parse(path)
+      assert page.content =~ "<title>Page</title>"
+    end
+
+    @tag :tmp_dir
     test "parse toc of epub version 3.0", %{tmp_dir: tmp_dir} do
       config = config()
 

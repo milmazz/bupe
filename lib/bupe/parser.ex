@@ -5,13 +5,29 @@ defmodule BUPE.Parser do
 
   def run(<<0x04034B50::little-size(32), _::binary>> = epub), do: parse(epub)
 
+  # Extracting entries from a binary is about twice as fast as extracting them
+  # from a file, so the archive is read into memory first. Larger archives,
+  # typically those carrying audio or video the parser does not return, are
+  # left on disk to keep memory use bounded.
+  @in_memory_limit 50 * 1024 * 1024
+
   @spec run(Path.t()) :: Config.t() | no_return
   def run(path) when is_binary(path) do
-    path = path |> Path.expand() |> String.to_charlist()
+    path = Path.expand(path)
 
     with :ok <- check_file(path),
          :ok <- check_extension(path) do
-      parse(path)
+      path |> load() |> parse()
+    end
+  end
+
+  defp load(path) do
+    case File.stat(path) do
+      {:ok, %File.Stat{type: :regular, size: size}} when size <= @in_memory_limit ->
+        File.read!(path)
+
+      _ ->
+        String.to_charlist(path)
     end
   end
 
