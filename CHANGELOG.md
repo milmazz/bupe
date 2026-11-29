@@ -46,6 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * CLI: the metadata options that happened to work (`--creator`,
   `--publisher`, `--identifier`, ...) are now declared and listed by
   `bupe --help`.
+* Builder: store raster images (`.jpg`, `.png`, ...) in the archive as they
+  are instead of deflating them a second time, and compress `.htm` pages and
+  SVG images, which used to be stored uncompressed. Building a 30 MB book
+  with 60 images is 20-25% faster and the archive is no larger.
+* Parser: read archives of up to 50 MB into memory before extracting their
+  entries, which makes **BUPE.parse/1** on a file path about 2.4 times
+  faster. Larger archives are still read from disk.
+* Replace the outdated `bench/saxy_xmerl.exs` with `bench/build_parse.exs`,
+  which benchmarks building and parsing a synthetic book.
 
 ## v0.8.1 (2026-08-17)
 
