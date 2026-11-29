@@ -32,14 +32,17 @@ defmodule BUPE do
   base name, and referenced by a percent-encoded `href` (`my page.xhtml`
   becomes `content/my%20page.xhtml`). The base names must therefore be unique,
   whatever their letter case: `part1/index.xhtml` and `part2/Index.xhtml`
-  cannot go in the same EPUB.
+  cannot go in the same EPUB. A base name must not contain `" * : < > ? \ |`,
+  a control or private use character, or end with a full stop, as the
+  container format does not allow them.
 
   ## Errors
 
   Returns `{:error, reason}` when the output cannot be written, and raises
   when the config cannot be built:
 
-  * `ArgumentError` when two files share a base name
+  * `ArgumentError` when two files share a base name, or a file name is not
+    allowed in an EPUB
   * `File.Error` when a file of the config cannot be read
   * `BUPE.InvalidLanguage`, `BUPE.InvalidDate`, `BUPE.InvalidVersion` and
     `BUPE.InvalidExtensionName` when the corresponding field is not valid
