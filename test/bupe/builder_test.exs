@@ -550,6 +550,59 @@ defmodule BUPE.BuilderTest do
     end
   end
 
+  describe "ids that would appear twice in a generated document" do
+    defp build_with_page_id(id, changes \\ %{}) do
+      page = %BUPE.Item{href: fixtures_dir("30/bacon.xhtml"), id: id}
+
+      config()
+      |> Map.merge(changes)
+      |> Map.put(:pages, [page])
+      |> BUPE.build("unused.epub", [:memory])
+    end
+
+    test "raises for an item id the package document already uses" do
+      for id <- ~w(nav ncx css cover) do
+        assert_raise ArgumentError, ~r/"#{id}"/, fn -> build_with_page_id(id) end
+      end
+    end
+
+    test "raises for an item id that equals the id of a metadata element" do
+      assert_raise ArgumentError, ~r/"creator"/, fn -> build_with_page_id("creator") end
+
+      assert_raise ArgumentError, ~r/"EXAMPLE"/, fn ->
+        build_with_page_id("EXAMPLE", %{unique_identifier: "EXAMPLE"})
+      end
+    end
+
+    test "raises for the id of the cover image when there is a logo" do
+      assert_raise ArgumentError, ~r/"cover-image"/, fn ->
+        build_with_page_id("cover-image", %{logo: fixtures_dir("logo.png")})
+      end
+    end
+
+    test "raises for an item id the NCX already uses" do
+      assert_raise ArgumentError, ~r/"navpoint-1"/, fn -> build_with_page_id("navpoint-1") end
+    end
+
+    test "raises for two items with the same id" do
+      items =
+        for name <- ~w(bacon egg) do
+          %BUPE.Item{href: fixtures_dir("30/#{name}.xhtml"), id: "chapter"}
+        end
+
+      assert_raise ArgumentError, ~r/"chapter"/, fn ->
+        BUPE.build(%{config() | pages: items}, "unused.epub", [:memory])
+      end
+    end
+
+    test "accepts an id BUPE only uses for something left out of this EPUB" do
+      # Without the default cover page nothing else is called "cover", and
+      # an EPUB 2 package has no navigation document.
+      assert {:ok, _} = build_with_page_id("cover", %{cover: false})
+      assert {:ok, _} = build_with_page_id("cover-image")
+    end
+  end
+
   describe "files that would share a name in the archive" do
     defp write_at(tmp_dir, relative, content) do
       path = Path.join(tmp_dir, relative)

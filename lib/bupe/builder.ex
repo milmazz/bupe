@@ -91,6 +91,7 @@ defmodule BUPE.Builder do
   # encapsulates Publication metadata and resource information.
   defp generate_package(config) do
     content = Templates.content_template(config.details)
+    check_unique_ids(content, "package document")
 
     %{config | files: [{~c"OEBPS/content.opf", content} | config.files]}
   end
@@ -105,6 +106,7 @@ defmodule BUPE.Builder do
   # > Systems must ignore the NCX.
   defp generate_ncx(config) do
     content = Templates.ncx_template(config.details)
+    check_unique_ids(content, "NCX")
 
     %{config | files: [{~c"OEBPS/toc.ncx", content} | config.files]}
   end
@@ -135,6 +137,31 @@ defmodule BUPE.Builder do
     else
       config
     end
+  end
+
+  # An id must be unique within its document. The generated documents use a
+  # few ids of their own ("nav", "cover", "creator", ...), and which ones
+  # depends on the config, so the ids are checked in what was written instead
+  # of against a list that would have to follow the templates.
+  defp check_unique_ids(document, name) do
+    duplicates =
+      ~r/\sid="([^"]*)"/
+      |> Regex.scan(document, capture: :all_but_first)
+      |> List.flatten()
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_id, count} -> count > 1 end)
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.sort()
+
+    if duplicates != [] do
+      raise ArgumentError,
+            "the #{name} would use the same id more than once: " <>
+              Enum.map_join(duplicates, ", ", &inspect/1) <>
+              "; give every item an id of its own, different from the ids BUPE " <>
+              "writes itself (such as nav, ncx, css, cover, cover-image and creator)"
+    end
+
+    :ok
   end
 
   # Every file of the config that is copied into the archive.
