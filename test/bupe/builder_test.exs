@@ -493,7 +493,7 @@ defmodule BUPE.BuilderTest do
       {"a private use character", "ab.xhtml"},
       {"a noncharacter", "a﷐b.xhtml"},
       {"a character from the specials block", "a￰b.xhtml"},
-      {"a tag character", "a\u{E0001}b.xhtml"},
+      {"a noncharacter at the end of a plane", "a\u{1FFFE}b.xhtml"},
       {"a supplementary private use character", "a\u{F0000}b.xhtml"}
     ]
 
@@ -518,6 +518,18 @@ defmodule BUPE.BuilderTest do
 
       assert_raise ArgumentError, ~r/a\?b\.png/, fn ->
         BUPE.build(%{config() | logo: "/no/such/dir/a?b.png"}, "unused.epub", [:memory])
+      end
+    end
+
+    # A name that passes the check is read next, and these files do not
+    # exist, so `File.Error` shows the name was accepted.
+    test "accepts punctuation, spaces and variation selectors" do
+      for name <- ["a#b.xhtml", "a b.xhtml", "a;b.xhtml", "a.b.xhtml", "a\u{E0100}b.xhtml"] do
+        config = %{config() | pages: [Path.join("/no/such/dir", name)]}
+
+        assert_raise File.Error, fn ->
+          BUPE.build(config, "unused.epub", [:memory])
+        end
       end
     end
 
