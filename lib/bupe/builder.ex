@@ -18,6 +18,12 @@ defmodule BUPE.Builder do
              {dest, File.read!(path)}
            end)
 
+  # Only text formats are deflated. Raster images are already compressed, so
+  # deflating them again costs time without making the archive smaller, and
+  # the `mimetype` entry has no extension, which keeps it stored as the OCF
+  # container requires.
+  @compressed_extensions ~w(.css .js .html .htm .xhtml .ncx .opf .xml .svg)c
+
   @spec run(Config.t(), Path.t(), Keyword.t()) ::
           {:ok, String.t()} | {:ok, {String.t(), binary()}} | {:error, term()}
   def run(config, name, options \\ []) do
@@ -157,20 +163,7 @@ defmodule BUPE.Builder do
   defp logo_asset(logo), do: [%Item{href: logo}]
 
   defp generate_epub(files, name, options) do
-    opts = [
-      compress: [
-        ~c".css",
-        ~c".js",
-        ~c".html",
-        ~c".xhtml",
-        ~c".ncx",
-        ~c".opf",
-        ~c".jpg",
-        ~c".png",
-        ~c".xml"
-      ],
-      extra: []
-    ]
+    opts = [compress: @compressed_extensions, extra: []]
 
     opts = if Enum.find(options, &(&1 == :memory)), do: [:memory | opts], else: opts
 

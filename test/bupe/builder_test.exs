@@ -343,4 +343,74 @@ defmodule BUPE.BuilderTest do
 
     refute literals |> :erlang.term_to_binary() |> String.contains?(source_dir)
   end
+
+  describe "archive compression" do
+    # Maps each archive entry to its `{size, compressed_size}`.
+    defp entry_sizes(epub) do
+      {:ok, [_comment | entries]} = :zip.table(epub)
+
+      Map.new(entries, fn {:zip_file, name, info, _comment, _offset, compressed_size} ->
+        {to_string(name), {elem(info, 1), compressed_size}}
+      end)
+    end
+
+    defp write_file(tmp_dir, name, content) do
+      path = Path.join(tmp_dir, name)
+      File.write!(path, content)
+      path
+    end
+
+    @tag :tmp_dir
+    test "stores raster images as they are", %{tmp_dir: tmp_dir} do
+      # Highly compressible on purpose: if these entries were deflated their
+      # compressed size would be a fraction of the original.
+      images =
+        for name <- ~w(photo.jpg scan.jpeg drawing.png anim.gif picture.webp) do
+          write_file(tmp_dir, name, :binary.copy(<<0>>, 20_000))
+        end
+
+      config = %{config() | images: images}
+      {:ok, {_name, epub}} = BUPE.build(config, Path.join(tmp_dir, "images.epub"), [:memory])
+      sizes = entry_sizes(epub)
+
+      for image <- images do
+        assert {20_000, 20_000} = sizes["OEBPS/content/" <> Path.basename(image)]
+      end
+    end
+
+    @tag :tmp_dir
+    test "compresses SVG images", %{tmp_dir: tmp_dir} do
+      svg = write_file(tmp_dir, "figure.svg", String.duplicate("<circle r='1'/>", 1_000))
+
+      config = %{config() | images: [svg]}
+      {:ok, {_name, epub}} = BUPE.build(config, Path.join(tmp_dir, "svg.epub"), [:memory])
+
+      {size, compressed_size} = entry_sizes(epub)["OEBPS/content/figure.svg"]
+      assert compressed_size < size
+    end
+
+    @tag :tmp_dir
+    test "compresses .htm pages", %{tmp_dir: tmp_dir} do
+      page = Path.join(tmp_dir, "old.htm")
+      File.cp!(fixtures_dir("20/bacon.xhtml"), page)
+
+      config = %{config() | version: "2.0", pages: [page]}
+      {:ok, {_name, epub}} = BUPE.build(config, Path.join(tmp_dir, "htm.epub"), [:memory])
+
+      {size, compressed_size} = entry_sizes(epub)["OEBPS/content/old.htm"]
+      assert compressed_size < size
+    end
+
+    @tag :tmp_dir
+    test "keeps the mimetype entry first and uncompressed", %{tmp_dir: tmp_dir} do
+      {:ok, {_name, epub}} = BUPE.build(config(), Path.join(tmp_dir, "sample.epub"), [:memory])
+
+      {:ok, [_comment, first | _]} = :zip.table(epub)
+      assert {:zip_file, ~c"mimetype", _info, _comment, 0, 20} = first
+
+      # The OCF container requires the media type to be readable at a fixed
+      # offset, right after the 30 byte local file header and the file name.
+      assert <<_header::binary-size(30), "mimetypeapplication/epub+zip", _::binary>> = epub
+    end
+  end
 end
