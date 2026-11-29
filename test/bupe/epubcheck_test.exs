@@ -3,7 +3,8 @@ defmodule BUPE.EPUBCheckTest do
 
   # Validates generated EPUBs with the official EPUBCheck tool, covering
   # every combination the builder can produce: both EPUB versions, with and
-  # without a cover page, and with and without a logo.
+  # without a cover page, with and without a logo, and with metadata that
+  # needs escaping.
   #
   # Excluded from the default run because it needs Java and the EPUBCheck
   # jar. Run it with:
@@ -31,6 +32,7 @@ defmodule BUPE.EPUBCheckTest do
   test "generated EPUBs pass EPUBCheck", %{tmp_dir: tmp_dir} do
     jar = System.fetch_env!("EPUBCHECK_JAR")
     logo = fixtures_dir("logo.png")
+    special = ~s(Tom & Jerry <3 "quoted" 'single')
 
     samples = [
       {"v30.epub", config("3.0")},
@@ -38,7 +40,9 @@ defmodule BUPE.EPUBCheckTest do
       {"v30-no-cover.epub", %{config("3.0") | cover: false}},
       {"v20.epub", config("2.0")},
       {"v20-logo.epub", %{config("2.0") | logo: logo}},
-      {"v20-no-cover.epub", %{config("2.0") | cover: false}}
+      {"v20-no-cover.epub", %{config("2.0") | cover: false}},
+      {"v30-special.epub", %{config("3.0") | title: special, creator: special}},
+      {"v20-special.epub", %{config("2.0") | title: special, creator: special}}
     ]
 
     for {name, config} <- samples do
