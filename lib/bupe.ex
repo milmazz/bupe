@@ -63,6 +63,16 @@ defmodule BUPE do
     read, and the result does not hold the whole book in memory.
     Default: `true`.
 
+  An item whose `href` names no entry of the archive has an empty `content`
+  (`""`). With `content: false` the `content` of every item is `nil`.
+
+  ## Errors
+
+  Raises `ArgumentError` when the file does not exist, does not have an
+  `.epub` extension, or is not a ZIP archive, `File.Error` when it cannot be
+  read, and `RuntimeError` when the archive is not a valid EPUB (the
+  `mimetype`, the container, or the package document is missing or wrong).
+
   ## Examples
 
       BUPE.parse("sample.epub")

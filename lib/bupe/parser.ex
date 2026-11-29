@@ -15,7 +15,7 @@ defmodule BUPE.Parser do
   def run(epub, options \\ [])
 
   def run(<<0x04034B50::little-size(32), _::binary>> = epub, options) do
-    parse(epub, validate_options!(options))
+    read(epub, nil, validate_options!(options))
   end
 
   def run(path, options) when is_binary(path) do
@@ -24,11 +24,20 @@ defmodule BUPE.Parser do
 
     with :ok <- check_file(path),
          :ok <- check_extension(path) do
-      path |> load(options[:content]) |> parse(options)
+      path |> load(options[:content]) |> read(path, options)
     end
   end
 
-  defp validate_options!(options), do: Keyword.validate!(options, content: true)
+  defp validate_options!(options) do
+    options = Keyword.validate!(options, content: true)
+
+    if is_boolean(options[:content]) do
+      options
+    else
+      raise ArgumentError,
+            "expected :content to be a boolean, got: #{inspect(options[:content])}"
+    end
+  end
 
   # Without the content only three small entries are read, so the archive
   # stays on disk whatever its size.
@@ -44,10 +53,36 @@ defmodule BUPE.Parser do
     end
   end
 
+  # `extract_files/2` throws when `:zip` cannot read the archive. It is turned
+  # into an exception here, where the path of the archive is known.
+  defp read(epub, path, options) do
+    parse(epub, options)
+  catch
+    {:unreadable, reason} -> raise unreadable(path, reason)
+  end
+
+  defp unreadable(nil, _reason),
+    do: ArgumentError.exception("could not read the EPUB as a ZIP archive")
+
+  defp unreadable(path, reason) do
+    if posix?(reason) do
+      File.Error.exception(reason: reason, action: "read file", path: path)
+    else
+      ArgumentError.exception("could not read #{path} as a ZIP archive")
+    end
+  end
+
+  # `:zip` passes on the reason of a file it cannot open (`:eisdir`,
+  # `:eacces`, ...) and has reasons of its own for one it cannot make sense of.
+  defp posix?(reason) when is_atom(reason),
+    do: not List.starts_with?(:file.format_error(reason), ~c"unknown POSIX error")
+
+  defp posix?(_reason), do: false
+
   defp parse(epub, options) do
     with :ok <- check_mimetype(epub),
          {:ok, root_file} <- find_rootfile(epub),
-         {:ok, config} <- parse_root_file(epub, root_file) do
+         {:ok, root_file, config} <- parse_root_file(epub, root_file) do
       items =
         Map.new(@item_fields, fn field ->
           {field, load_items(epub, root_file, Map.get(config, field) || [], options[:content])}
@@ -68,10 +103,7 @@ defmodule BUPE.Parser do
 
     entries = Enum.map(items, &{&1, archive_paths(root_dir, &1.href)})
 
-    content =
-      epub
-      |> extract_files(Enum.flat_map(entries, &elem(&1, 1)))
-      |> Map.new(fn {path, content} -> {to_string(path), content} end)
+    content = extract_map(epub, Enum.flat_map(entries, &elem(&1, 1)))
 
     Enum.map(entries, fn {item, paths} ->
       struct(BUPE.Item, Map.put(item, :content, Enum.find_value(paths, "", &content[&1])))
@@ -87,7 +119,24 @@ defmodule BUPE.Parser do
     decoded = URI.decode(href)
     hrefs = if String.valid?(decoded), do: Enum.uniq([decoded, href]), else: [href]
 
-    Enum.map(hrefs, &Path.join(root_dir, &1))
+    Enum.flat_map(hrefs, &(root_dir |> Path.join(&1) |> resolve_dot_segments()))
+  end
+
+  # "OEBPS/../images/a.png" names the entry "images/a.png". A path that climbs
+  # above the root of the archive names no entry.
+  defp resolve_dot_segments(path) do
+    path
+    |> String.split("/")
+    |> Enum.reduce_while([], fn
+      ".", segments -> {:cont, segments}
+      "..", [] -> {:halt, :outside}
+      "..", [_parent | segments] -> {:cont, segments}
+      segment, segments -> {:cont, [segment | segments]}
+    end)
+    |> case do
+      :outside -> []
+      segments -> [segments |> Enum.reverse() |> Enum.join("/")]
+    end
   end
 
   defp check_file(epub) do
@@ -134,14 +183,30 @@ defmodule BUPE.Parser do
     end
   end
 
+  # The `full-path` of the container is a URL like the manifest hrefs, so the
+  # path the package document was found under is returned with its content.
   defp parse_root_file(epub, root_file) do
-    file = String.to_charlist(root_file)
-    [{^file, content}] = extract_files(epub, [file])
+    paths = archive_paths("", root_file)
+    found = extract_map(epub, paths)
 
-    case Saxy.parse_string(content, BUPE.Parser.RootFileHandler, %Config{title: nil, pages: nil}) do
-      {:ok, config} -> {:ok, config}
-      _ -> raise "could not parse the rootfile #{root_file}"
+    case Enum.find(paths, &Map.has_key?(found, &1)) do
+      nil ->
+        raise "rootfile #{root_file} is missing"
+
+      path ->
+        initial = %Config{title: nil, pages: nil}
+
+        case Saxy.parse_string(found[path], BUPE.Parser.RootFileHandler, initial) do
+          {:ok, config} -> {:ok, path, config}
+          _ -> raise "could not parse the rootfile #{root_file}"
+        end
     end
+  end
+
+  defp extract_map(archive, files) do
+    archive
+    |> extract_files(files)
+    |> Map.new(fn {path, content} -> {to_string(path), content} end)
   end
 
   defp extract_files(archive, files) when is_list(files) do
@@ -152,7 +217,7 @@ defmodule BUPE.Parser do
         content
 
       {:error, reason} ->
-        raise reason
+        throw({:unreadable, reason})
     end
   end
 end

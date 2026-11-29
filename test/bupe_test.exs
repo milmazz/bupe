@@ -335,6 +335,74 @@ defmodule BUPETest do
         BUPE.parse(path, contents: false)
       end
     end
+
+    @tag :tmp_dir
+    test "rejects a content option that is not a boolean", %{tmp_dir: tmp_dir} do
+      path = epub_with_assets(tmp_dir)
+
+      for value <- [nil, "false", 0] do
+        assert_raise ArgumentError, ~r/:content/, fn ->
+          BUPE.parse(path, content: value)
+        end
+      end
+    end
+  end
+
+  describe "parse/1 input that is not an EPUB" do
+    @tag :tmp_dir
+    test "raises ArgumentError for a file that is not a ZIP archive", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "garbage.epub")
+      File.write!(path, "not a zip")
+
+      assert_raise ArgumentError, ~r/garbage\.epub.*ZIP archive/, fn ->
+        BUPE.parse(path)
+      end
+    end
+
+    @tag :tmp_dir
+    test "raises ArgumentError for an empty file", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "empty.epub")
+      File.write!(path, "")
+
+      assert_raise ArgumentError, ~r/ZIP archive/, fn ->
+        BUPE.parse(path)
+      end
+    end
+
+    @tag :tmp_dir
+    test "raises ArgumentError for a truncated archive held in memory", %{tmp_dir: tmp_dir} do
+      archive = tmp_dir |> epub_with_assets() |> File.read!()
+
+      assert_raise ArgumentError, ~r/ZIP archive/, fn ->
+        archive |> binary_part(0, 100) |> BUPE.parse()
+      end
+    end
+
+    @tag :tmp_dir
+    test "raises File.Error for a directory", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "directory.epub")
+      File.mkdir_p!(path)
+
+      assert_raise File.Error, ~r/directory\.epub/, fn ->
+        BUPE.parse(path)
+      end
+
+      assert_raise File.Error, ~r/directory\.epub/, fn ->
+        BUPE.parse(path, content: false)
+      end
+    end
+
+    @tag :tmp_dir
+    test "raises when the container names a rootfile the archive lacks", %{tmp_dir: tmp_dir} do
+      path =
+        tmp_dir
+        |> Path.join("no_package.epub")
+        |> build_epub([{"META-INF/container.xml", container_xml("gone.opf")}])
+
+      assert_raise RuntimeError, "rootfile gone.opf is missing", fn ->
+        BUPE.parse(path)
+      end
+    end
   end
 
   describe "parse/1 package document" do
@@ -558,6 +626,116 @@ defmodule BUPETest do
 
       assert result.toc == []
       assert [%BUPE.Item{id: "p"}] = result.pages
+    end
+
+    @tag :tmp_dir
+    test "falls back to the only NCX when an EPUB 2 spine does not name it", %{tmp_dir: tmp_dir} do
+      manifest = """
+      <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+      <item id="p" href="p.xhtml" media-type="application/xhtml+xml"/>
+      """
+
+      spine = ~s(<spine><itemref idref="p"/></spine>)
+
+      result =
+        parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, spine, "2.0"), [
+          {"toc.ncx", "NCX"}
+        ])
+
+      assert [%BUPE.Item{id: "ncx", content: "NCX"}] = result.toc
+    end
+
+    @tag :tmp_dir
+    test "does not guess between several NCX documents", %{tmp_dir: tmp_dir} do
+      manifest = """
+      <item id="one" href="one.ncx" media-type="application/x-dtbncx+xml"/>
+      <item id="two" href="two.ncx" media-type="application/x-dtbncx+xml"/>
+      """
+
+      result =
+        parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, "<spine/>", "2.0"))
+
+      assert result.toc == []
+    end
+
+    @tag :tmp_dir
+    test "only versions 3 and 3.x make a package EPUB 3", %{tmp_dir: tmp_dir} do
+      manifest =
+        ~s(<item id="toc" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>)
+
+      result =
+        parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, "<spine/>", "30"))
+
+      assert result.toc == []
+    end
+
+    @tag :tmp_dir
+    test "reads the text around a child element of a metadata element", %{tmp_dir: tmp_dir} do
+      metadata = "<dc:title>Foo <b>bar</b> baz</dc:title><dc:creator>Jane</dc:creator>"
+
+      result = parse_package(tmp_dir, package(metadata, "", "<spine/>"))
+
+      assert result.title == "Foo bar baz"
+      assert result.creator == "Jane"
+    end
+
+    @tag :tmp_dir
+    test "a refining meta does not stand in for the element it refines", %{tmp_dir: tmp_dir} do
+      metadata = """
+      <dc:title>T</dc:title>
+      <meta refines="#src" property="dcterms:source">REFINEMENT</meta>
+      <dc:source id="src">SOURCE</dc:source>
+      """
+
+      result = parse_package(tmp_dir, package(metadata, "", "<spine/>"))
+
+      assert result.source == "SOURCE"
+    end
+
+    @tag :tmp_dir
+    test "resolves ./ and ../ in hrefs against the package document", %{tmp_dir: tmp_dir} do
+      manifest = """
+      <item id="up" href="../images/up.png" media-type="image/png"/>
+      <item id="dot" href="./img/dot.png" media-type="image/png"/>
+      <item id="out" href="../../outside.png" media-type="image/png"/>
+      """
+
+      path =
+        tmp_dir
+        |> Path.join("dots.epub")
+        |> build_epub([
+          {"META-INF/container.xml", container_xml("OEBPS/package.opf")},
+          {"OEBPS/package.opf", package("<dc:title>T</dc:title>", manifest, "<spine/>")},
+          {"images/up.png", "UP"},
+          {"OEBPS/img/dot.png", "DOT"},
+          {"outside.png", "OUTSIDE"}
+        ])
+
+      assert [
+               %BUPE.Item{id: "up", content: "UP"},
+               %BUPE.Item{id: "dot", content: "DOT"},
+               %BUPE.Item{id: "out", content: ""}
+             ] = BUPE.parse(path).images
+    end
+
+    @tag :tmp_dir
+    test "finds a package document whose path is percent-encoded", %{tmp_dir: tmp_dir} do
+      manifest = ~s(<item id="p" href="p.xhtml" media-type="application/xhtml+xml"/>)
+      spine = ~s(<spine><itemref idref="p"/></spine>)
+
+      path =
+        tmp_dir
+        |> Path.join("encoded_rootfile.epub")
+        |> build_epub([
+          {"META-INF/container.xml", container_xml("my%20dir/package.opf")},
+          {"my dir/package.opf", package("<dc:title>T</dc:title>", manifest, spine)},
+          {"my dir/p.xhtml", "PAGE"}
+        ])
+
+      result = BUPE.parse(path)
+
+      assert result.title == "T"
+      assert [%BUPE.Item{id: "p", content: "PAGE"}] = result.pages
     end
   end
 
