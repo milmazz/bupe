@@ -28,11 +28,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Parser: use the NCX of an EPUB 2 package whose spine does not name it,
   when the manifest holds exactly one. `toc` used to be empty.
 * Parser: treat only `version="3"` and `version="3.x"` as EPUB 3.
+* Builder: percent-encode the `href` of every file in the package document,
+  the navigation document, the NCX, and the title page. A page named
+  `my page.xhtml`, `chapter#1.xhtml` or `100%.xhtml` used to produce an EPUB
+  that EPUBCheck rejects. Non-ASCII characters are left as they are, and the
+  entries of the archive keep their names.
+* Builder: infer the media type of `.webp` and `.bmp` images; the manifest
+  carried an empty `media-type` for them.
+* Builder: raise `ArgumentError` for two files whose base names differ only
+  by letter case, such as `Index.xhtml` and `index.xhtml`, and for an image
+  that shares its base name with a different logo file. The first pair
+  collided once the EPUB was unpacked on a case-insensitive file system, and
+  the image was silently left out.
+* Builder: return the reason the file system gave, such as `{:error, :eacces}`,
+  when the output cannot be written, instead of the crash report of `:zip`.
+* CLI: print usage errors to the standard error. They went to the standard
+  output, unlike builder failures.
+* CLI: report an output file that cannot be written as
+  `could not write book.epub: permission denied` instead of printing the
+  reason as an Elixir term.
 
 ### Changed
 
 * **BUPE.parse/2** raises `ArgumentError` when `:content` is not a boolean.
   Any value other than `false`, including `nil`, used to load the content.
+* Builder: compress text files whatever the case of their extension
+  (`PAGE.XHTML`), and `.mjs` scripts. They used to be stored uncompressed.
+* `bench/build_parse.exs` runs on Elixir 1.17 again.
 
 ## v0.9.0 (2026-11-29)
 
@@ -40,7 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * **BUPE.parse/2** accepts `content: false` to return the metadata and the
   list of resources without loading the content of every item. Only the
-  package document is read, so parsing a 20 MB EPUB takes a few milliseconds
+  package document, `mimetype` and `META-INF/container.xml` are read, so
+  parsing a 20 MB EPUB takes a few milliseconds
   instead of about 20 ms, and the result does not hold the book in memory.
 
 ### Fixed
@@ -53,10 +76,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   navigation document, and title page. A title such as `Tom & Jerry` used to
   produce an EPUB that reading systems, and **BUPE.parse/1** itself, could
   not read. If you were escaping metadata yourself before passing it to
-  **BUPE.build/3**, stop doing so or it will now be escaped twice.
+  **BUPE.build/3**, stop doing so or it will now be escaped twice. This
+  covers the `description` and the `id` of every item and the file names as
+  well, so markup in a description now shows up as literal tags in the table
+  of contents.
 * Raise `ArgumentError` when two files share a base name (for example
   `part1/index.xhtml` and `part2/index.xhtml`). Files are stored under their
-  base name, so one silently replaced the other inside the archive.
+  base name, so one silently replaced the other inside the archive. Listing
+  the same file twice raises as well.
 * Infer the media type of `.htm` pages; the manifest carried an empty
   `media-type` for them.
 * Parser: return `pages` in reading order, spine entries first and then any
@@ -65,7 +92,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the manifest order.
 * Parser: keep the first value of a repeated metadata element such as
   `dc:creator` or `dc:title` (the primary one) instead of the last, and use
-  the `dc:identifier` referenced by the package `unique-identifier`.
+  the `dc:identifier` referenced by the package `unique-identifier`. This
+  applies to every element, so a book with several `dc:date` elements now
+  reports the first one.
 * Parser: read the whole text of a metadata element, trimmed, and ignore
   empty elements. An empty element used to pick up the surrounding
   whitespace, and text around a CDATA section was cut short.
@@ -73,7 +102,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `my%20page.xhtml`. The `href` is still looked up as written when no entry
   has the decoded name.
 * Parser: find the navigation document of packages declaring `version="3.1"`,
-  and no longer crash on EPUB 2 packages whose spine does not name the NCX.
+  and no longer crash on EPUB 2 packages whose spine does not name the NCX,
+  or on a manifest item without a `media-type`.
 * CLI: report unknown options, options missing their value, extra positional
   arguments, and builder failures, exiting with a non-zero status. The first
   two were silently ignored, and the last two crashed or exited with `0`.
