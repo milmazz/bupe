@@ -22,7 +22,7 @@ defmodule BUPE.Builder do
   # deflating them again costs time without making the archive smaller, and
   # the `mimetype` entry has no extension, which keeps it stored as the OCF
   # container requires.
-  @compressed_extensions ~w(.css .js .html .htm .xhtml .ncx .opf .xml .svg)c
+  @compressed_extensions ~w(.css .js .mjs .html .htm .xhtml .ncx .opf .xml .svg)
 
   @spec run(Config.t(), Path.t(), Keyword.t()) ::
           {:ok, String.t()} | {:ok, {String.t(), binary()}} | {:error, term()}
@@ -71,12 +71,13 @@ defmodule BUPE.Builder do
   defp transform_assets(assets), do: Enum.map(assets, &Item.normalize/1)
 
   # The logo is always listed in the manifest as the `cover-image` item, so an
-  # entry in `images` pointing to the same file would duplicate it.
+  # entry in `images` pointing to the same file would duplicate it. A different
+  # file with the same base name is left for the duplicate check to report.
   defp drop_logo_duplicate(images, nil), do: images
 
   defp drop_logo_duplicate(images, logo) do
-    logo_name = Path.basename(logo)
-    Enum.reject(images, &(Path.basename(&1.href) == logo_name))
+    logo = Path.expand(logo)
+    Enum.reject(images, &(Path.expand(&1.href) == logo))
   end
 
   # Package definition builder.
@@ -163,7 +164,7 @@ defmodule BUPE.Builder do
   defp logo_asset(logo), do: [%Item{href: logo}]
 
   defp generate_epub(files, name, options) do
-    opts = [compress: @compressed_extensions, extra: []]
+    opts = [compress: compressed_extensions(files), extra: []]
 
     opts = if Enum.find(options, &(&1 == :memory)), do: [:memory | opts], else: opts
 
@@ -177,9 +178,26 @@ defmodule BUPE.Builder do
     case result do
       {:ok, {name, binary}} -> {:ok, {to_string(name), binary}}
       {:ok, name} -> {:ok, to_string(name)}
-      {:error, _reason} = error -> error
+      {:error, reason} -> {:error, write_error(reason)}
     end
   end
+
+  # `:zip` compares extensions as they are written, so it is given the
+  # spelling each file uses (".XHTML" as well as ".xhtml").
+  defp compressed_extensions(files) do
+    files
+    |> Enum.map(fn {path, _content} -> path |> to_string() |> Path.extname() end)
+    |> Enum.uniq()
+    |> Enum.filter(&(String.downcase(&1) in @compressed_extensions))
+    |> Enum.map(&String.to_charlist/1)
+  end
+
+  # `:zip` crashes on an output file it cannot open and returns the crash. The
+  # reason `:file` gave, such as `:enoent`, is the part worth returning.
+  defp write_error({:EXIT, {{:badmatch, {:error, reason}}, _stacktrace}}) when is_atom(reason),
+    do: reason
+
+  defp write_error(reason), do: reason
 
   ## Helpers
   defp modified_date(%{modified: nil} = config) do
@@ -204,20 +222,27 @@ defmodule BUPE.Builder do
   defp check_identifier(config), do: config
 
   # Every file is stored as `OEBPS/content/<base name>`, so two sources sharing
-  # a base name would overwrite each other inside the archive.
+  # a base name would overwrite each other inside the archive. Names differing
+  # only by letter case count as the same: the container format requires names
+  # to be unique after case folding, and they collide when the archive is
+  # unpacked on a case-insensitive file system.
   defp check_duplicate_file_names(config) do
     duplicates =
       [config.pages, config.styles, config.scripts, config.images, logo_asset(config.logo)]
       |> Enum.concat()
-      |> Enum.frequencies_by(&Path.basename(&1.href))
-      |> Enum.filter(fn {_name, count} -> count > 1 end)
-      |> Enum.map(&elem(&1, 0))
+      |> Enum.map(&Path.basename(&1.href))
+      |> Enum.group_by(&(&1 |> String.normalize(:nfc) |> String.downcase()))
+      |> Enum.flat_map(fn
+        {_key, [_single]} -> []
+        {_key, names} -> Enum.uniq(names)
+      end)
       |> Enum.sort()
 
     if duplicates != [] do
       raise ArgumentError,
             "files are stored in the EPUB under their base name, so each one must be " <>
-              "unique; found more than one file named: #{Enum.join(duplicates, ", ")}"
+              "unique, whatever its letter case; found more than one file named: " <>
+              Enum.join(duplicates, ", ")
     end
 
     config

@@ -3,8 +3,8 @@ defmodule BUPE.EPUBCheckTest do
 
   # Validates generated EPUBs with the official EPUBCheck tool, covering
   # every combination the builder can produce: both EPUB versions, with and
-  # without a cover page, with and without a logo, and with metadata that
-  # needs escaping.
+  # without a cover page, with and without a logo, with metadata that needs
+  # escaping, and with file names that need encoding.
   #
   # Excluded from the default run because it needs Java and the EPUBCheck
   # jar. Run it with:
@@ -27,6 +27,35 @@ defmodule BUPE.EPUBCheckTest do
     %{config() | version: "2.0", pages: pages}
   end
 
+  # Names that are legal in an EPUB container but cannot be written into an
+  # href, or into XML, as they are.
+  @names ["my page", "hash#tag", "100%", "a&b", "it's", "café"]
+
+  defp with_awkward_names(config, tmp_dir) do
+    dir = Path.join(tmp_dir, "names-#{config.version}")
+    File.mkdir_p!(dir)
+
+    copy = fn source, name ->
+      path = Path.join(dir, name <> Path.extname(source))
+      File.cp!(source, path)
+      path
+    end
+
+    pages =
+      config.pages
+      |> Stream.cycle()
+      |> Enum.zip(@names)
+      |> Enum.with_index(fn {page, name}, index ->
+        source = if is_struct(page), do: page.href, else: page
+        %BUPE.Item{href: copy.(source, name), id: "page-#{index}", description: name}
+      end)
+
+    style = Path.join(dir, "my style.css")
+    File.write!(style, "body { margin: 0; }\n")
+
+    %{config | pages: pages, styles: [style], logo: copy.(fixtures_dir("logo.png"), "my logo")}
+  end
+
   @tag :tmp_dir
   @tag timeout: 120_000
   test "generated EPUBs pass EPUBCheck", %{tmp_dir: tmp_dir} do
@@ -42,7 +71,9 @@ defmodule BUPE.EPUBCheckTest do
       {"v20-logo.epub", %{config("2.0") | logo: logo}},
       {"v20-no-cover.epub", %{config("2.0") | cover: false}},
       {"v30-special.epub", %{config("3.0") | title: special, creator: special}},
-      {"v20-special.epub", %{config("2.0") | title: special, creator: special}}
+      {"v20-special.epub", %{config("2.0") | title: special, creator: special}},
+      {"v30-names.epub", with_awkward_names(config("3.0"), tmp_dir)},
+      {"v20-names.epub", with_awkward_names(config("2.0"), tmp_dir)}
     ]
 
     for {name, config} <- samples do

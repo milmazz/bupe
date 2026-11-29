@@ -3,9 +3,14 @@ defmodule BUPE.Builder.Templates do
 
   require EEx
 
-  defp get_content_path(%{href: href}) do
-    path = Path.basename(href)
-    "content/#{path}"
+  # Files are stored under their base name. An href is a URL, so the
+  # characters that mean something in one (a space, "#", "?", "%", ...) are
+  # percent-encoded. Non-ASCII characters are legal in an IRI and are left as
+  # they are.
+  defp get_content_path(%{href: href}), do: get_content_path(href)
+
+  defp get_content_path(href) when is_binary(href) do
+    "content/" <> URI.encode(Path.basename(href), &(&1 > 127 or URI.char_unreserved?(&1)))
   end
 
   # Metadata is plain text supplied by the caller, so it must be escaped before
