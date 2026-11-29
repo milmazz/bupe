@@ -335,13 +335,39 @@ defmodule BUPE.BuilderTest do
   # The stylesheet and container files ship inside the compiled module. Reading
   # them from the source tree at run time breaks escripts and releases, where
   # that tree no longer exists.
-  test "does not reference the source tree at run time" do
-    {:ok, {BUPE.Builder, [literals: literals]}} =
-      :beam_lib.chunks(:code.which(BUPE.Builder), [:literals])
+  @tag :tmp_dir
+  test "does not read from the source tree while building", %{tmp_dir: tmp_dir} do
+    config = config()
+    output = Path.join(tmp_dir, "sample.epub")
 
-    source_dir = Path.expand("../../lib/bupe", __DIR__)
+    builder =
+      Task.async(fn ->
+        receive do
+          :build -> BUPE.build(config, output, [:memory])
+        end
+      end)
 
-    refute literals |> :erlang.term_to_binary() |> String.contains?(source_dir)
+    :erlang.trace_pattern({:file, :read_file, :_}, true, [:global])
+    :erlang.trace(builder.pid, true, [:call])
+    send(builder.pid, :build)
+
+    assert {:ok, _} = Task.await(builder)
+
+    delivered = :erlang.trace_delivered(builder.pid)
+    assert_receive {:trace_delivered, _pid, ^delivered}
+
+    # The pages are the only files read from disk. Seeing them here also shows
+    # that the trace is working.
+    assert Enum.sort(traced_reads()) == Enum.sort(Enum.map(config.pages, & &1.href))
+  end
+
+  defp traced_reads(reads \\ []) do
+    receive do
+      {:trace, _pid, :call, {:file, :read_file, [path | _]}} ->
+        traced_reads([IO.chardata_to_string(path) | reads])
+    after
+      0 -> reads
+    end
   end
 
   describe "archive compression" do
