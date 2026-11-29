@@ -41,12 +41,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empty elements. An empty element used to pick up the surrounding
   whitespace, and text around a CDATA section was cut short.
 * Parser: load the content of items whose `href` is percent-encoded, such as
-  `my%20page.xhtml`.
+  `my%20page.xhtml`. The `href` is still looked up as written when no entry
+  has the decoded name.
 * Parser: find the navigation document of packages declaring `version="3.1"`,
   and no longer crash on EPUB 2 packages whose spine does not name the NCX.
 * CLI: report unknown options, options missing their value, extra positional
   arguments, and builder failures, exiting with a non-zero status. The first
   two were silently ignored, and the last two crashed or exited with `0`.
+  Input the builder rejects, such as a page that does not exist, an invalid
+  language, or two files sharing a base name, is reported with a one-line
+  message instead of a stack trace.
 
 ### Changed
 
