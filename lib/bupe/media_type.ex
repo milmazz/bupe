@@ -13,6 +13,7 @@ defmodule BUPE.MediaType do
     "css" => "text/css",
     "eot" => "application/vnd.ms-opentype",
     "gif" => "image/gif",
+    "htm" => "application/xhtml+xml",
     "html" => "application/xhtml+xml",
     "jpeg" => "image/jpeg",
     "jpg" => "image/jpeg",

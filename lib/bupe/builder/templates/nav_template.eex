@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="<%= config.language %>" lang="<%= config.language %>"
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="<%= escape(config.language) %>" lang="<%= escape(config.language) %>"
       xmlns:epub="http://www.idpf.org/2007/ops">
   <head>
     <meta charset="utf-8" />
-    <title><%= config.title %></title>
+    <title><%= escape(config.title) %></title>
     <meta name="generator" content="BUPE" />
     <link type="text/css" rel="stylesheet" href="css/stylesheet.css" />
     <%= for style <- config.styles do %>
-      <link type="text/css" rel="stylesheet" href="<%= get_content_path(style) %>" />
+      <link type="text/css" rel="stylesheet" href="<%= escape(get_content_path(style)) %>" />
     <% end %>
   </head>
   <body>
@@ -15,7 +15,7 @@
     <nav epub:type="toc">
       <ol>
         <%= for node <- config.pages do %>
-        <li><a href="<%= get_content_path(node) %>"><%= node.description %></a></li>
+        <li><a href="<%= escape(get_content_path(node)) %>"><%= escape(node.description) %></a></li>
         <% end %>
       </ol>
     </nav>

@@ -4,6 +4,20 @@ defmodule BUPE.Builder do
   alias BUPE.Config
   alias BUPE.Item
 
+  # Static files every EPUB carries. They are read at compile time so the
+  # builder does not depend on the source tree at run time, which is absent in
+  # escripts and releases.
+  @assets (for {dest, source} <- [
+                 {~c"OEBPS/css/stylesheet.css", "builder/templates/css/stylesheet.css"},
+                 {~c"META-INF/container.xml", "builder/templates/assets/container.xml"},
+                 {~c"META-INF/com.apple.ibooks.display-options.xml",
+                  "builder/templates/assets/com.apple.ibooks.display-options.xml"}
+               ] do
+             path = Path.expand(source, __DIR__)
+             @external_resource path
+             {dest, File.read!(path)}
+           end)
+
   @spec run(Config.t(), Path.t(), Keyword.t()) ::
           {:ok, String.t()} | {:ok, {String.t(), binary()}} | {:error, term()}
   def run(config, name, options \\ []) do
@@ -25,6 +39,7 @@ defmodule BUPE.Builder do
       config
       |> modified_date()
       |> normalize_assets()
+      |> check_duplicate_file_names()
       |> check_identifier()
       |> check_files_extension()
       |> check_unique_identifier()
@@ -195,6 +210,26 @@ defmodule BUPE.Builder do
 
   defp check_identifier(config), do: config
 
+  # Every file is stored as `OEBPS/content/<base name>`, so two sources sharing
+  # a base name would overwrite each other inside the archive.
+  defp check_duplicate_file_names(config) do
+    duplicates =
+      [config.pages, config.styles, config.scripts, config.images, logo_asset(config.logo)]
+      |> Enum.concat()
+      |> Enum.frequencies_by(&Path.basename(&1.href))
+      |> Enum.filter(fn {_name, count} -> count > 1 end)
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.sort()
+
+    if duplicates != [] do
+      raise ArgumentError,
+            "files are stored in the EPUB under their base name, so each one must be " <>
+              "unique; found more than one file named: #{Enum.join(duplicates, ", ")}"
+    end
+
+    config
+  end
+
   defp check_files_extension(%{version: "3.0"} = config) do
     if invalid_files?(config.pages, [".xhtml"]) do
       raise BUPE.InvalidExtensionName,
@@ -251,21 +286,6 @@ defmodule BUPE.Builder do
   end
 
   defp generate_assets(config) do
-    files =
-      Enum.into(
-        [
-          {~c"OEBPS/css/stylesheet.css", "builder/templates/css/stylesheet.css"},
-          {~c"META-INF/container.xml", "builder/templates/assets/container.xml"},
-          {~c"META-INF/com.apple.ibooks.display-options.xml",
-           "builder/templates/assets/com.apple.ibooks.display-options.xml"}
-        ],
-        config.files,
-        fn {dest, content_path} ->
-          content = content_path |> Path.expand(__DIR__) |> File.read!()
-          {dest, content}
-        end
-      )
-
-    %{config | files: files}
+    %{config | files: @assets ++ config.files}
   end
 end

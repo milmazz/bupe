@@ -6,6 +6,7 @@ defmodule BUPE.MediaTypeTest do
   test "infers the media type from the file extension" do
     assert MediaType.from_path("book/bacon.xhtml") == "application/xhtml+xml"
     assert MediaType.from_path("book/intro.html") == "application/xhtml+xml"
+    assert MediaType.from_path("book/intro.htm") == "application/xhtml+xml"
     assert MediaType.from_path("styles/app.css") == "text/css"
     assert MediaType.from_path("scripts/app.js") == "text/javascript"
     assert MediaType.from_path("images/logo.png") == "image/png"

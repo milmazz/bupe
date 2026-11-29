@@ -2,15 +2,15 @@
 <ncx xmlns:ncx="http://www.daisy.org/z3986/2005/ncx/"
      xmlns="http://www.daisy.org/z3986/2005/ncx/"
      version="2005-1"
-     xml:lang="<%= config.language %>">
+     xml:lang="<%= escape(config.language) %>">
   <head>
-    <meta name="dtb:uid" content="<%= config.identifier %>" />
+    <meta name="dtb:uid" content="<%= escape(config.identifier) %>" />
     <meta name="dtb:depth" content="1" />
     <meta name="dtb:totalPageCount" content="0" />
     <meta name="dtb:maxPageNumber" content="0" />
   </head>
   <docTitle>
-    <text><%= config.title %></text>
+    <text><%= escape(config.title) %></text>
   </docTitle>
   <navMap>
     <%= if config.cover do %>
@@ -22,11 +22,11 @@
     </navPoint>
     <% end %>
     <%= for {node, index} <- Enum.with_index(config.pages) do %>
-    <navPoint id="<%= node.id %>" playOrder="<%= index + 1 %>">
+    <navPoint id="<%= escape(node.id) %>" playOrder="<%= index + 1 %>">
       <navLabel>
-        <text><%= node.description %></text>
+        <text><%= escape(node.description) %></text>
       </navLabel>
-      <content src="<%= get_content_path(node) %>" />
+      <content src="<%= escape(get_content_path(node)) %>" />
     </navPoint>
     <% end %>
   </navMap>

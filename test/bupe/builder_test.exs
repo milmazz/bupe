@@ -260,4 +260,87 @@ defmodule BUPE.BuilderTest do
     manifest_entries = opf |> String.split(~s(href="content/logo.png")) |> length()
     assert manifest_entries == 2
   end
+
+  describe "special characters in metadata" do
+    @tag :tmp_dir
+    test "escapes XML special characters in every generated document", %{tmp_dir: tmp_dir} do
+      [page | _] = config().pages
+
+      config = %{
+        config()
+        | title: "Tom & Jerry <3",
+          creator: ~s(A & "B"),
+          logo: fixtures_dir("logo.png"),
+          pages: [%{page | description: "Salt & Pepper"}]
+      }
+
+      {:ok, {_name, epub}} = BUPE.build(config, Path.join(tmp_dir, "escape.epub"), [:memory])
+      content = unzip(epub)
+
+      for name <- ~w(OEBPS/content.opf OEBPS/toc.ncx OEBPS/nav.xhtml OEBPS/title.xhtml) do
+        {_, document} = List.keyfind(content, String.to_charlist(name), 0)
+
+        assert {:ok, _} = Saxy.SimpleForm.parse_string(document),
+               "#{name} is not well-formed XML"
+      end
+
+      {_, opf} = List.keyfind(content, ~c"OEBPS/content.opf", 0)
+      assert opf =~ "<dc:title>Tom &amp; Jerry &lt;3</dc:title>"
+
+      {_, nav} = List.keyfind(content, ~c"OEBPS/nav.xhtml", 0)
+      assert nav =~ ">Salt &amp; Pepper</a>"
+    end
+
+    @tag :tmp_dir
+    test "metadata with special characters survives a build and parse round trip",
+         %{tmp_dir: tmp_dir} do
+      config = %{config() | title: "Tom & Jerry <3", creator: ~s(A & "B")}
+
+      {:ok, {_name, epub}} = BUPE.build(config, Path.join(tmp_dir, "escape.epub"), [:memory])
+
+      assert %BUPE.Config{title: "Tom & Jerry <3", creator: ~s(A & "B")} = BUPE.parse(epub)
+    end
+  end
+
+  @tag :tmp_dir
+  test "raises when two files would be stored under the same name", %{tmp_dir: tmp_dir} do
+    pages =
+      for dir <- ~w(part1 part2) do
+        path = Path.join([tmp_dir, dir, "index.xhtml"])
+        File.mkdir_p!(Path.dirname(path))
+        File.cp!(fixtures_dir("30/bacon.xhtml"), path)
+        path
+      end
+
+    config = %{config() | pages: pages}
+
+    assert_raise ArgumentError, ~r/index\.xhtml/, fn ->
+      BUPE.build(config, Path.join(tmp_dir, "dup.epub"), [:memory])
+    end
+  end
+
+  @tag :tmp_dir
+  test "infers the media type of .htm pages in EPUB 2", %{tmp_dir: tmp_dir} do
+    page = Path.join(tmp_dir, "old.htm")
+    File.cp!(fixtures_dir("20/bacon.xhtml"), page)
+
+    config = %{config() | version: "2.0", pages: [%BUPE.Item{href: page, id: "old"}]}
+
+    {:ok, {_name, epub}} = BUPE.build(config, Path.join(tmp_dir, "htm.epub"), [:memory])
+    {_, opf} = epub |> unzip() |> List.keyfind(~c"OEBPS/content.opf", 0)
+
+    assert opf =~ ~s(<item id="old" href="content/old.htm" media-type="application/xhtml+xml" />)
+  end
+
+  # The stylesheet and container files ship inside the compiled module. Reading
+  # them from the source tree at run time breaks escripts and releases, where
+  # that tree no longer exists.
+  test "does not reference the source tree at run time" do
+    {:ok, {BUPE.Builder, [literals: literals]}} =
+      :beam_lib.chunks(:code.which(BUPE.Builder), [:literals])
+
+    source_dir = Path.expand("../../lib/bupe", __DIR__)
+
+    refute literals |> :erlang.term_to_binary() |> String.contains?(source_dir)
+  end
 end

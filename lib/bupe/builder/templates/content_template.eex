@@ -1,53 +1,53 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf"
-         unique-identifier="<%= config.unique_identifier %>"
-         version="<%= config.version %>"
+         unique-identifier="<%= escape(config.unique_identifier) %>"
+         version="<%= escape(config.version) %>"
          <%= if config.version == "3.0" do %>
-         xml:lang="<%= config.language %>"
+         xml:lang="<%= escape(config.language) %>"
          <% end %>
          >
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="<%= config.unique_identifier %>"><%= config.identifier %></dc:identifier>
-    <dc:title><%= config.title %></dc:title>
-    <dc:language><%= config.language %></dc:language>
+    <dc:identifier id="<%= escape(config.unique_identifier) %>"><%= escape(config.identifier) %></dc:identifier>
+    <dc:title><%= escape(config.title) %></dc:title>
+    <dc:language><%= escape(config.language) %></dc:language>
     <%= if config.creator do %>
-    <dc:creator id="creator"><%= config.creator %></dc:creator>
+    <dc:creator id="creator"><%= escape(config.creator) %></dc:creator>
     <% end %>
     <%= if config.contributor do %>
-    <dc:contributor id="contributor"><%= config.contributor %></dc:contributor>
+    <dc:contributor id="contributor"><%= escape(config.contributor) %></dc:contributor>
     <% end %>
     <%= if config.coverage do %>
-    <dc:coverage id="coverage"><%= config.coverage %></dc:coverage>
+    <dc:coverage id="coverage"><%= escape(config.coverage) %></dc:coverage>
     <% end %>
     <%= if config.date do %>
-    <dc:date id="date"><%= config.date %></dc:date>
+    <dc:date id="date"><%= escape(config.date) %></dc:date>
     <% end %>
     <%= if config.description do %>
-    <dc:description id="description"><%= config.description %></dc:description>
+    <dc:description id="description"><%= escape(config.description) %></dc:description>
     <% end %>
     <%= if config.format do %>
-    <dc:format id="format"><%= config.format %></dc:format>
+    <dc:format id="format"><%= escape(config.format) %></dc:format>
     <% end %>
     <%= if config.publisher do %>
-    <dc:publisher id="publisher"><%= config.publisher %></dc:publisher>
+    <dc:publisher id="publisher"><%= escape(config.publisher) %></dc:publisher>
     <% end %>
     <%= if config.relation do %>
-    <dc:relation id="relation"><%= config.relation %></dc:relation>
+    <dc:relation id="relation"><%= escape(config.relation) %></dc:relation>
     <% end %>
     <%= if config.rights do %>
-    <dc:rights id="rights"><%= config.rights %></dc:rights>
+    <dc:rights id="rights"><%= escape(config.rights) %></dc:rights>
     <% end %>
     <%= if config.source do %>
-    <dc:source id="source"><%= config.source %></dc:source>
+    <dc:source id="source"><%= escape(config.source) %></dc:source>
     <% end %>
     <%= if config.type do %>
-    <dc:type id="type"><%= config.type %></dc:type>
+    <dc:type id="type"><%= escape(config.type) %></dc:type>
     <% end %>
     <%= if config.subject do %>
-    <dc:subject id="subject"><%= config.subject %></dc:subject>
+    <dc:subject id="subject"><%= escape(config.subject) %></dc:subject>
     <% end %>
     <%= if config.version == "3.0" do %>
-    <meta property="dcterms:modified"><%= config.modified %></meta>
+    <meta property="dcterms:modified"><%= escape(config.modified) %></meta>
     <% end %>
     <%= if config.version == "2.0" && config.logo do %>
     <meta name="cover" content="cover-image" />
@@ -62,21 +62,21 @@
     <item id="cover" href="title.xhtml" media-type="application/xhtml+xml" />
     <% end %>
     <%= for node <- config.pages do %>
-      <item id="<%= node.id %>" href="<%= get_content_path(node) %>" media-type="<%= node.media_type %>"<%= if node.properties do %> properties="<%= node.properties %>"<% end %> />
+      <item id="<%= escape(node.id) %>" href="<%= escape(get_content_path(node)) %>" media-type="<%= escape(node.media_type) %>"<%= if node.properties do %> properties="<%= escape(node.properties) %>"<% end %> />
     <% end %>
     <item id="css" href="css/stylesheet.css" media-type="text/css"/>
     <%= for node <- config.styles do %>
-      <item id="<%= node.id %>" href="<%= get_content_path(node) %>" media-type="text/css"/>
+      <item id="<%= escape(node.id) %>" href="<%= escape(get_content_path(node)) %>" media-type="text/css"/>
     <% end %>
     <%= for node <- config.scripts do %>
-      <item id="<%= node.id %>" href="<%= get_content_path(node) %>" media-type="text/javascript"/>
+      <item id="<%= escape(node.id) %>" href="<%= escape(get_content_path(node)) %>" media-type="text/javascript"/>
     <% end %>
     <%= for node <- config.images do %>
-      <item id="<%= node.id %>" href="<%= get_content_path(node) %>" media-type="<%= node.media_type %>"/>
+      <item id="<%= escape(node.id) %>" href="<%= escape(get_content_path(node)) %>" media-type="<%= escape(node.media_type) %>"/>
     <% end %>
 
     <%= if config.logo do %>
-      <item id="cover-image" href="content/<%= Path.basename(config.logo) %>" media-type="<%= BUPE.MediaType.from_path(config.logo) %>" <%= if config.version == "3.0" do %>properties="cover-image" <% end %>/>
+      <item id="cover-image" href="content/<%= escape(Path.basename(config.logo)) %>" media-type="<%= BUPE.MediaType.from_path(config.logo) %>" <%= if config.version == "3.0" do %>properties="cover-image" <% end %>/>
     <% end %>
   </manifest>
   <spine toc="ncx">
@@ -87,7 +87,7 @@
     <itemref idref="nav" />
     <% end %>
     <%= for node <- config.pages do %>
-      <itemref idref="<%= node.id %>" />
+      <itemref idref="<%= escape(node.id) %>" />
     <% end %>
   </spine>
 </package>
