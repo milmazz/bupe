@@ -84,6 +84,26 @@ defmodule BUPE.CLITest do
     assert %{creator: "Jane", publisher: "ACME", unique_identifier: "uid"} = config
   end
 
+  test "passes the EPUB version and the cover switch on to the configuration" do
+    builder = fn config, name, _opts ->
+      send(self(), {:config, config})
+      {:ok, name}
+    end
+
+    capture_io(fn -> CLI.main(~w(sample -p egg.html --epub-version 2.0 --no-cover), builder) end)
+    assert_received {:config, %BUPE.Config{version: "2.0", cover: false}}
+
+    capture_io(fn -> CLI.main(~w(sample -p egg.xhtml), builder) end)
+    assert_received {:config, %BUPE.Config{version: "3.0", cover: true}}
+  end
+
+  test "lists the EPUB version and the cover switch in the usage" do
+    usage = capture_io(fn -> CLI.main(["--help"]) end)
+
+    assert usage =~ "--epub-version"
+    assert usage =~ "--no-cover"
+  end
+
   test "rejects more than one title" do
     output = usage_failure(~w(first second --page egg.xhtml))
 

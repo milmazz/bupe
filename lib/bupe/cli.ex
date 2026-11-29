@@ -19,6 +19,8 @@ defmodule BUPE.CLI do
                publisher relation rights source subject type unique_identifier)a
 
   @options [
+    cover: :boolean,
+    epub_version: :string,
     help: :boolean,
     language: :string,
     logo: :string,
@@ -56,6 +58,7 @@ defmodule BUPE.CLI do
       opts
       |> Keyword.put(:title, title)
       |> parse_pages()
+      |> parse_epub_version()
 
     name = parse_output(opts, title)
 
@@ -109,6 +112,15 @@ defmodule BUPE.CLI do
     end
   end
 
+  # `--version` prints the version of BUPE, so the EPUB version has an option
+  # of its own.
+  defp parse_epub_version(opts) do
+    case Keyword.pop(opts, :epub_version) do
+      {nil, opts} -> opts
+      {version, opts} -> Keyword.put(opts, :version, version)
+    end
+  end
+
   defp parse_output(opts, title) do
     Keyword.get_lazy(opts, :output, fn ->
       title
@@ -145,6 +157,8 @@ defmodule BUPE.CLI do
                       value must be a valid [BCP 47](https://tools.ietf.org/html/bcp47)
                       language tag, default: "en"
       -l, --logo      Path to the image logo of the EPUB document
+      --epub-version  EPUB version to generate, "3.0" or "2.0", default: "3.0"
+      --no-cover      Do not generate the default cover page
       -v, --version   Print BUPE version
       -o, --output    Path to output EPUB document.
       --creator, --publisher, --date, --identifier, --description, --rights,
