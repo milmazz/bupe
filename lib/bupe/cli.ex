@@ -65,13 +65,21 @@ defmodule BUPE.CLI do
         path |> Path.relative_to_cwd() |> IO.puts()
 
       {:error, reason} ->
-        reason = if is_binary(reason), do: reason, else: inspect(reason)
-        IO.puts(:stderr, "Could not generate the EPUB: #{reason}")
+        IO.puts(:stderr, "Could not generate the EPUB: #{describe(reason, name)}")
         exit({:shutdown, 1})
     end
   end
 
   defp generate(_too_many, _, _), do: usage_error("Too many arguments.")
+
+  # A message comes from an exception the builder raised, and an atom is the
+  # reason `:file` gave for not writing the output.
+  defp describe(reason, _name) when is_binary(reason), do: reason
+
+  defp describe(reason, name) when is_atom(reason),
+    do: "could not write #{name}: #{:file.format_error(reason)}"
+
+  defp describe(reason, _name), do: inspect(reason)
 
   # The builder raises these on input it cannot use, such as a page that does
   # not exist. Any other exception is a bug and keeps its stack trace.
@@ -112,8 +120,8 @@ defmodule BUPE.CLI do
 
   @spec usage_error(String.t()) :: no_return()
   defp usage_error(message) do
-    IO.puts(message <> "\n")
-    print_usage()
+    IO.puts(:stderr, message <> "\n")
+    print_usage(:stderr)
     exit({:shutdown, 1})
   end
 
@@ -121,8 +129,8 @@ defmodule BUPE.CLI do
     IO.puts("BUPE v#{BUPE.version()}")
   end
 
-  defp print_usage do
-    IO.puts(~S"""
+  defp print_usage(device \\ :stdio) do
+    IO.puts(device, ~S"""
     Usage:
       bupe EPUB_TITLE [OPTIONS]
 
