@@ -21,6 +21,29 @@ defmodule BUPE do
   * `:memory` - Instead of writing a file, returns `{file_name, binary()}` where
     the binary is a full ZIP archive (suitable for `:zip.unzip/2`).
 
+  ## Metadata and file names
+
+  The metadata of the config (title, creator, the description and the id of
+  every item, ...) is plain text. It is escaped when it is written to the
+  package document, the navigation documents and the title page, so pass
+  `Tom & Jerry`, not `Tom &amp; Jerry`.
+
+  Every page, stylesheet, script and image is stored in the archive under its
+  base name, and referenced by a percent-encoded `href` (`my page.xhtml`
+  becomes `content/my%20page.xhtml`). The base names must therefore be unique,
+  whatever their letter case: `part1/index.xhtml` and `part2/Index.xhtml`
+  cannot go in the same EPUB.
+
+  ## Errors
+
+  Returns `{:error, reason}` when the output cannot be written, and raises
+  when the config cannot be built:
+
+  * `ArgumentError` when two files share a base name
+  * `File.Error` when a file of the config cannot be read
+  * `BUPE.InvalidLanguage`, `BUPE.InvalidDate`, `BUPE.InvalidVersion` and
+    `BUPE.InvalidExtensionName` when the corresponding field is not valid
+
   ## Example
 
       iex(1)> files = Enum.map(~w(bacon.xhtml egg.xhtml ham.xhtml), &Path.join("/Users/dev/book", &1))
