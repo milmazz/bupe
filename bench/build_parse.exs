@@ -53,7 +53,7 @@ output = Path.join(dir, "benchmark.epub")
 epub = File.read!(output)
 
 megabytes = fn bytes -> Float.round(bytes / 1_048_576, 1) end
-sources = Enum.sum_by(pages ++ images, &File.stat!(&1).size)
+sources = (pages ++ images) |> Enum.map(&File.stat!(&1).size) |> Enum.sum()
 
 IO.puts(
   "#{pages_count} pages and #{images_count} images, " <>
