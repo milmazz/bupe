@@ -59,18 +59,35 @@ defmodule BUPE.CLI do
 
     name = parse_output(opts, title)
 
-    case BUPE.Config |> struct(opts) |> builder.(name, []) do
+    case build(builder, struct(BUPE.Config, opts), name) do
       {:ok, path} ->
         IO.puts("EPUB successfully generated:")
         path |> Path.relative_to_cwd() |> IO.puts()
 
       {:error, reason} ->
-        IO.puts(:stderr, "Could not generate the EPUB: #{inspect(reason)}")
+        reason = if is_binary(reason), do: reason, else: inspect(reason)
+        IO.puts(:stderr, "Could not generate the EPUB: #{reason}")
         exit({:shutdown, 1})
     end
   end
 
   defp generate(_too_many, _, _), do: usage_error("Too many arguments.")
+
+  # The builder raises these on input it cannot use, such as a page that does
+  # not exist. Any other exception is a bug and keeps its stack trace.
+  defp build(builder, config, name) do
+    builder.(config, name, [])
+  rescue
+    error in [
+      ArgumentError,
+      File.Error,
+      BUPE.InvalidDate,
+      BUPE.InvalidExtensionName,
+      BUPE.InvalidLanguage,
+      BUPE.InvalidVersion
+    ] ->
+      {:error, Exception.message(error)}
+  end
 
   defp parse_pages(opts) do
     case Keyword.get_values(opts, :page) do
