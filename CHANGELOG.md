@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that shares its base name with a different logo file. The first pair
   collided once the EPUB was unpacked on a case-insensitive file system, and
   the image was silently left out.
+* Builder: raise `ArgumentError` for a file name the container format does
+  not allow: one that contains `" * : < > ? \ |`, a control or private use
+  character, or ends with a full stop. Such a file was copied into the
+  archive, which EPUBCheck rejects (`PKG-009`).
 * Builder: return the reason the file system gave, such as `{:error, :eacces}`,
   when the output cannot be written, instead of the crash report of `:zip`.
 * CLI: print usage errors to the standard error. They went to the standard
