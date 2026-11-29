@@ -14,7 +14,11 @@ defmodule BUPE.CLI do
     v: :version
   ]
 
-  @switches [
+  # Text fields of `BUPE.Config` that can be set from the command line.
+  @metadata ~w(contributor coverage creator date description format identifier modified
+               publisher relation rights source subject type unique_identifier)a
+
+  @options [
     help: :boolean,
     language: :string,
     logo: :string,
@@ -23,9 +27,11 @@ defmodule BUPE.CLI do
     version: :boolean
   ]
 
+  @switches @options ++ Enum.map(@metadata, &{&1, :string})
+
   @doc "Entry point for the CLI; parses arguments and runs the builder."
   def main(args, builder \\ &BUPE.Builder.run/3) do
-    {opts, args, _invalid} = OptionParser.parse(args, aliases: @aliases, switches: @switches)
+    {opts, args, invalid} = OptionParser.parse(args, aliases: @aliases, strict: @switches)
 
     cond do
       Keyword.has_key?(opts, :version) ->
@@ -34,16 +40,16 @@ defmodule BUPE.CLI do
       Keyword.has_key?(opts, :help) ->
         print_usage()
 
+      invalid != [] ->
+        options = Enum.map_join(invalid, ", ", fn {option, _value} -> option end)
+        usage_error("Unknown option or missing value: #{options}")
+
       true ->
         generate(args, opts, builder)
     end
   end
 
-  defp generate([], _, _) do
-    IO.puts("Too few arguments.\n")
-    print_usage()
-    exit({:shutdown, 1})
-  end
+  defp generate([], _, _), do: usage_error("Too few arguments.")
 
   defp generate([title], opts, builder) do
     opts =
@@ -53,18 +59,23 @@ defmodule BUPE.CLI do
 
     name = parse_output(opts, title)
 
-    with {:ok, path} <- BUPE.Config |> struct(opts) |> builder.(name, []) do
-      IO.puts("EPUB successfully generated:")
-      path |> Path.relative_to_cwd() |> IO.puts()
+    case BUPE.Config |> struct(opts) |> builder.(name, []) do
+      {:ok, path} ->
+        IO.puts("EPUB successfully generated:")
+        path |> Path.relative_to_cwd() |> IO.puts()
+
+      {:error, reason} ->
+        IO.puts(:stderr, "Could not generate the EPUB: #{inspect(reason)}")
+        exit({:shutdown, 1})
     end
   end
+
+  defp generate(_too_many, _, _), do: usage_error("Too many arguments.")
 
   defp parse_pages(opts) do
     case Keyword.get_values(opts, :page) do
       [] ->
-        IO.puts("At least one page is required\n")
-        print_usage()
-        exit({:shutdown, 1})
+        usage_error("At least one page is required")
 
       pages ->
         opts
@@ -80,6 +91,13 @@ defmodule BUPE.CLI do
       |> String.replace(" ", "_")
       |> Kernel.<>(".epub")
     end)
+  end
+
+  @spec usage_error(String.t()) :: no_return()
+  defp usage_error(message) do
+    IO.puts(message <> "\n")
+    print_usage()
+    exit({:shutdown, 1})
   end
 
   defp print_version do
@@ -104,6 +122,10 @@ defmodule BUPE.CLI do
       -l, --logo      Path to the image logo of the EPUB document
       -v, --version   Print BUPE version
       -o, --output    Path to output EPUB document.
+      --creator, --publisher, --date, --identifier, --description, --rights,
+      --subject, --contributor, --source, --type, --coverage, --format,
+      --relation, --modified, --unique-identifier
+                      Publication metadata, see the BUPE.Config documentation
       -h, --help      Print this usage
 
     """)
