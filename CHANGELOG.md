@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+* CLI: `--epub-version` selects the EPUB version (`3.0` or `2.0`), and
+  `--no-cover` leaves the default cover page out. Both were only available
+  through `BUPE.Config`.
+
 ### Fixed
 
 * Parser: load the content of items whose `href` contains `./` or `../`,
@@ -44,6 +50,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not allow: one that contains `" * : < > ? \ |`, a control or private use
   character, or ends with a full stop. Such a file was copied into the
   archive, which EPUBCheck rejects (`PKG-009`).
+* Builder: raise `ArgumentError` when an `id` would appear twice in the
+  package document or the NCX: two items with the same `id`, or an item whose
+  `id` is one BUPE writes itself, such as `nav`, `cover` or `creator`. The
+  EPUB was built with the duplicate, which is not valid. An `id` BUPE does
+  not use in a given EPUB stays available, such as `cover` with
+  `cover: false`.
+* Parser: read package documents that bind the OPF or the Dublin Core
+  namespace to another prefix, such as `<opf:package>`. They used to parse to
+  an empty result without an error.
 * Builder: return the reason the file system gave, such as `{:error, :eacces}`,
   when the output cannot be written, instead of the crash report of `:zip`.
 * CLI: print usage errors to the standard error. They went to the standard
@@ -56,6 +71,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * **BUPE.parse/2** raises `ArgumentError` when `:content` is not a boolean.
   Any value other than `false`, including `nil`, used to load the content.
+* **BUPE.parse/2** leaves `language` and `version` as `nil` when the package
+  document does not declare them. They used to come back as `"en"` and
+  `"3.0"`, the defaults `BUPE.Config` has for building.
+* Parser: extract the items through a set of names instead of a list. The
+  time to parse a book grew with the square of its number of files; one with
+  8,000 files now takes about 0.2 s instead of 0.5 s.
 * Builder: compress text files whatever the case of their extension
   (`PAGE.XHTML`), and `.mjs` scripts. They used to be stored uncompressed.
 * `bench/build_parse.exs` runs on Elixir 1.17 again.

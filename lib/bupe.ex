@@ -41,8 +41,9 @@ defmodule BUPE do
   Returns `{:error, reason}` when the output cannot be written, and raises
   when the config cannot be built:
 
-  * `ArgumentError` when two files share a base name, or a file name is not
-    allowed in an EPUB
+  * `ArgumentError` when two files share a base name, a file name is not
+    allowed in an EPUB, or two items would get the same `id` (an `id` that
+    BUPE writes itself, such as `nav` or `cover`, counts)
   * `File.Error` when a file of the config cannot be read
   * `BUPE.InvalidLanguage`, `BUPE.InvalidDate`, `BUPE.InvalidVersion` and
     `BUPE.InvalidExtensionName` when the corresponding field is not valid
@@ -91,6 +92,20 @@ defmodule BUPE do
 
   An item whose `href` names no entry of the archive has an empty `content`
   (`""`). With `content: false` the `content` of every item is `nil`.
+
+  A field the package document does not declare is `nil`, including
+  `language` and `version`. The fields that only matter when building, such
+  as `cover`, keep the defaults of `BUPE.Config` and say nothing about the
+  EPUB that was parsed.
+
+  ## EPUBs you do not trust
+
+  With the content, every item is inflated into memory, and nothing limits
+  how much an entry expands to: an archive of 1 MB can hold a page of several
+  hundred. The sizes recorded in the archive cannot be relied on to check this
+  beforehand, since whoever made the archive wrote them. When the input comes
+  from an unknown source, parse it with `content: false`, which reads three
+  small entries, and load the items you need under limits of your own.
 
   ## Errors
 
