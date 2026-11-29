@@ -35,20 +35,21 @@ defmodule BUPE.Parser do
     root_dir = Path.dirname(root_file)
     root_dir = if root_dir == ".", do: "", else: root_dir
 
-    item_paths = Enum.map(items, &Path.join([root_dir, &1.href]))
+    entries = Enum.map(items, &{&1, archive_path(root_dir, &1.href)})
 
     content =
       epub
-      |> extract_files(item_paths)
-      |> Map.new(fn {path, content} ->
-        {Path.relative_to(path, root_dir), content}
-      end)
+      |> extract_files(Enum.map(entries, &elem(&1, 1)))
+      |> Map.new(fn {path, content} -> {to_string(path), content} end)
 
-    Enum.map(items, fn %{href: href} = item ->
-      item = Map.put(item, :content, Map.get(content, href, ""))
-      struct(BUPE.Item, item)
+    Enum.map(entries, fn {item, path} ->
+      struct(BUPE.Item, Map.put(item, :content, Map.get(content, path, "")))
     end)
   end
+
+  # Manifest hrefs are URLs relative to the package document, so a file named
+  # "my page.xhtml" is referenced as "my%20page.xhtml".
+  defp archive_path(root_dir, href), do: Path.join(root_dir, URI.decode(href))
 
   defp check_file(epub) do
     if File.exists?(epub) do

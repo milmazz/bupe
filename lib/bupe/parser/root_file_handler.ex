@@ -7,11 +7,46 @@ defmodule BUPE.Parser.RootFileHandler do
   @item_attributes ~w|id media-type href media-overlay properties fallback|
   @package_attributes ~w|dir id prefix xml:lang version unique-identifier|
   @itemref_attributes ~w|id idref linear properties|
-  @meta_attributes ~w|dir id property refines scheme xml:lang|
-  @spine_attributes ~w|id toc|
 
-  def handle_event(:start_document, _prolog, %BUPE.Config{} = config),
-    do: {:ok, %{config: config}}
+  @ncx_media_type "application/x-dtbncx+xml"
+
+  @publication_resources [
+    images: ["image/jpeg", "image/gif", "image/png", "image/svg+xml", "image/webp"],
+    scripts: ["application/javascript", "application/ecmascript", "text/javascript"],
+    styles: ["text/css"],
+    pages: ["application/xhtml+xml"],
+    audio: ["audio/mpeg", "audio/mp4", "audio/ogg; codecs=opus"],
+    fonts: [
+      "font/ttf",
+      "font/otf",
+      "font/woff",
+      "font/woff2",
+      "application/font-sfnt",
+      "application/font-woff",
+      "application/vnd.ms-opentype"
+    ]
+  ]
+
+  # State:
+  #
+  # * `parent` - the package section being read (`metadata`, `manifest` or `spine`)
+  # * `items` and `spine` - manifest items and spine references, newest first
+  # * `ncx` - manifest items holding an EPUB 2 table of contents
+  # * `field` - the metadata element being read, as `{key, id, text}`
+  # * `seen` - metadata keys already read from the document
+  def handle_event(:start_document, _prolog, %BUPE.Config{} = config) do
+    state = %{
+      config: config,
+      parent: nil,
+      items: [],
+      spine: [],
+      ncx: [],
+      field: nil,
+      seen: MapSet.new()
+    }
+
+    {:ok, state}
+  end
 
   def handle_event(:end_document, _data, state), do: {:ok, state.config}
 
@@ -30,52 +65,29 @@ defmodule BUPE.Parser.RootFileHandler do
   end
 
   def handle_event(:start_element, {element, _attributes}, state)
-      when element in ~w(metadata manifest), do: {:ok, Map.put(state, :parent, element)}
+      when element in ~w(metadata manifest), do: {:ok, %{state | parent: element}}
 
   def handle_event(:start_element, {"spine", attributes}, state) do
-    config =
-      if state.config.version == "2.0" do
-        attributes =
-          attributes
-          |> Enum.filter(&match?({k, _} when k in @spine_attributes, &1))
-          |> Map.new(fn {k, v} -> {String.to_atom(k), v} end)
-
-        toc_id = Map.fetch!(attributes, :toc)
-        toc_attributes = Enum.find(state.legacy_ncx, &(&1.id == toc_id))
-        struct(state.config, %{toc: [toc_attributes]})
-      else
-        state.config
-      end
-
-    {:ok, Map.merge(state, %{config: config, parent: "spine"})}
+    {:ok, %{state | config: legacy_toc(state, attributes), parent: "spine"}}
   end
 
   def handle_event(
         :start_element,
-        {"dc:" <> dcterm, _attributes},
+        {"dc:" <> dcterm, attributes},
         %{parent: "metadata"} = state
       )
-      when dcterm in @dcterms, do: {:ok, Map.put(state, :dcterm, dcterm)}
+      when dcterm in @dcterms do
+    {:ok, %{state | field: {String.to_atom(dcterm), attribute(attributes, "id"), []}}}
+  end
 
   def handle_event(:start_element, {"meta", attributes}, %{parent: "metadata"} = state) do
-    attributes =
-      attributes
-      |> Enum.filter(&match?({k, _} when k in @meta_attributes, &1))
-      |> Map.new(fn
-        {"xml:lang", v} -> {:language, v}
-        {k, v} -> {String.to_atom(k), v}
-      end)
+    case attribute(attributes, "property") do
+      "dcterms:" <> dcterm when dcterm in @meta_dcterms ->
+        {:ok, %{state | field: {String.to_atom(dcterm), nil, []}}}
 
-    state =
-      case Map.get(attributes, :property) do
-        "dcterms:" <> dcterm when dcterm in @meta_dcterms ->
-          Map.put(state, :dcterm, dcterm)
-
-        _ ->
-          state
-      end
-
-    {:ok, state}
+      _ ->
+        {:ok, state}
+    end
   end
 
   def handle_event(:start_element, {"item", attributes}, %{parent: "manifest"} = state) do
@@ -91,18 +103,13 @@ defmodule BUPE.Parser.RootFileHandler do
     properties = attributes |> Map.get(:properties, "") |> String.split()
 
     config =
-      if state.config.version == "3.0" and "nav" in properties do
+      if epub3?(state.config) and "nav" in properties do
         struct(state.config, %{toc: [attributes]})
       else
         state.config
       end
 
-    state =
-      state
-      |> Map.update(:items, [attributes], &[attributes | &1])
-      |> Map.put(:config, config)
-
-    {:ok, state}
+    {:ok, %{state | items: [attributes | state.items], config: config}}
   end
 
   def handle_event(:start_element, {"itemref", attributes}, %{parent: "spine"} = state) do
@@ -111,77 +118,47 @@ defmodule BUPE.Parser.RootFileHandler do
       |> Enum.filter(&match?({k, _} when k in @itemref_attributes, &1))
       |> Map.new(fn {k, v} -> {String.to_atom(k), v} end)
 
-    {:ok, Map.update(state, :nav, [attributes], &[attributes | &1])}
+    {:ok, %{state | spine: [attributes | state.spine]}}
   end
 
   # END ELEMENT
+  def handle_event(:end_element, _name, %{field: {key, id, text}} = state) do
+    value = text |> IO.iodata_to_binary() |> String.trim()
+
+    {:ok, put_metadata(%{state | field: nil}, key, id, value)}
+  end
+
   def handle_event(:end_element, "spine", %{parent: "spine"} = state) do
-    {nav, state} =
-      state
-      |> Map.delete(:parent)
-      |> Map.pop(:nav)
+    nav = Enum.reverse(state.spine)
+    pages = state.config.pages |> List.wrap() |> order_by_spine(nav)
 
-    nav = nav |> List.wrap() |> Enum.reverse()
-
-    {:ok, %{state | config: struct(state.config, %{nav: nav})}}
+    {:ok, %{state | parent: nil, spine: [], config: struct(state.config, nav: nav, pages: pages)}}
   end
 
   def handle_event(:end_element, "manifest", %{parent: "manifest"} = state) do
-    {items, state} =
-      state
-      |> Map.delete(:parent)
-      |> Map.pop(:items)
+    items = Enum.reverse(state.items)
 
-    items =
-      items
-      |> List.wrap()
-      |> Enum.group_by(& &1.media_type)
+    resources =
+      Map.new(@publication_resources, fn {category, media_types} ->
+        {category, Enum.filter(items, &(Map.get(&1, :media_type) in media_types))}
+      end)
 
-    state =
-      if Enum.any?(items) do
-        publication_resources =
-          Map.new(
-            [
-              images: ["image/jpeg", "image/gif", "image/png", "image/svg+xml", "image/webp"],
-              scripts: ["application/javascript", "application/ecmascript", "text/javascript"],
-              styles: ["text/css"],
-              pages: ["application/xhtml+xml"],
-              audio: ["audio/mpeg", "audio/mp4", "audio/ogg; codecs=opus"],
-              fonts: [
-                "font/ttf",
-                "font/otf",
-                "font/woff",
-                "font/woff2",
-                "application/font-sfnt",
-                "application/font-woff",
-                "application/vnd.ms-opentype"
-              ]
-            ],
-            fn {k, media_types} ->
-              publication_resources(k, media_types, items)
-            end
-          )
+    ncx = Enum.filter(items, &(Map.get(&1, :media_type) == @ncx_media_type))
 
-        legacy_ncx = Map.get(items, "application/x-dtbncx+xml", [])
-        config = struct(state.config, publication_resources)
-        Map.merge(state, %{config: config, legacy_ncx: legacy_ncx})
-      else
-        state
-      end
-
-    {:ok, state}
+    {:ok, %{state | parent: nil, items: [], ncx: ncx, config: struct(state.config, resources)}}
   end
 
   def handle_event(:end_element, "metadata", %{parent: "metadata"} = state) do
-    {:ok, Map.delete(state, :parent)}
+    {:ok, %{state | parent: nil}}
   end
 
   # Characters
-  def handle_event(:characters, chars, %{dcterm: dcterm, parent: "metadata"} = state)
-      when dcterm in @dcterms or dcterm in @meta_dcterms do
-    state = Map.delete(state, :dcterm)
-    current_key = String.to_atom(dcterm)
-    {:ok, %{state | config: struct(state.config, %{current_key => chars})}}
+  #
+  # The text of an element can arrive in several events (for example around a
+  # CDATA section), so it is collected until the element ends.
+  def handle_event(event, chars, %{field: {key, id, text}} = state)
+      when event in [:characters, :cdata] do
+    {:ok, %{state | field: {key, id, [text, chars]}}}
   end
 
   def handle_event(_, _, state) do
@@ -189,12 +166,60 @@ defmodule BUPE.Parser.RootFileHandler do
   end
 
   ## Helpers
-  defp publication_resources(category, media_types, items) do
-    resources =
-      Enum.flat_map(media_types, fn media_type ->
-        Map.get(items, media_type, [])
+  defp attribute(attributes, name) do
+    Enum.find_value(attributes, fn {k, v} -> if k == name, do: v end)
+  end
+
+  defp epub3?(%{version: "3" <> _}), do: true
+  defp epub3?(_config), do: false
+
+  # In EPUB 2 the table of contents is the NCX named by the spine `toc`
+  # attribute. EPUB 3 uses the manifest item carrying the `nav` property.
+  defp legacy_toc(%{config: config} = state, attributes) do
+    toc_id = attribute(attributes, "toc")
+    ncx = toc_id && Enum.find(state.ncx, &(Map.get(&1, :id) == toc_id))
+
+    if ncx && not epub3?(config) do
+      struct(config, %{toc: [ncx]})
+    else
+      config
+    end
+  end
+
+  defp put_metadata(state, _key, _id, ""), do: state
+
+  # Several `dc:identifier` elements may be present; the one referenced by the
+  # package `unique-identifier` attribute identifies the publication.
+  defp put_metadata(%{config: %{unique_identifier: id}} = state, :identifier, id, value)
+       when is_binary(id), do: store_metadata(state, :identifier, value)
+
+  # The first element of a kind is the primary one (the main title, the first
+  # author), so later repetitions do not replace it.
+  defp put_metadata(state, key, _id, value) do
+    if MapSet.member?(state.seen, key) do
+      state
+    else
+      store_metadata(state, key, value)
+    end
+  end
+
+  defp store_metadata(state, key, value) do
+    %{state | config: struct(state.config, %{key => value}), seen: MapSet.put(state.seen, key)}
+  end
+
+  # Pages come back in reading order: spine entries first, then any content
+  # document the spine does not reference, in manifest order.
+  defp order_by_spine(pages, spine) do
+    positions =
+      spine
+      |> Enum.with_index()
+      |> Enum.reduce(%{}, fn
+        {%{idref: idref}, index}, acc -> Map.put_new(acc, idref, index)
+        _, acc -> acc
       end)
 
-    {category, resources}
+    {in_spine, others} = Enum.split_with(pages, &Map.has_key?(positions, Map.get(&1, :id)))
+
+    Enum.sort_by(in_spine, &Map.fetch!(positions, &1.id)) ++ others
   end
 end

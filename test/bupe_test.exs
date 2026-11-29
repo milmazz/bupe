@@ -256,6 +256,182 @@ defmodule BUPETest do
     end
   end
 
+  describe "parse/1 package document" do
+    defp package(metadata, manifest, spine, version \\ "3.0") do
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="bookid" version="#{version}">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="bookid">urn:uuid:123</dc:identifier>
+          <dc:language>en</dc:language>
+          #{metadata}
+        </metadata>
+        <manifest>
+          #{manifest}
+        </manifest>
+        #{spine}
+      </package>
+      """
+    end
+
+    defp parse_package(tmp_dir, package, entries \\ []) do
+      tmp_dir
+      |> Path.join("package.epub")
+      |> build_epub([
+        {"META-INF/container.xml", container_xml("package.opf")},
+        {"package.opf", package}
+        | entries
+      ])
+      |> BUPE.parse()
+    end
+
+    @tag :tmp_dir
+    test "pages follow the spine order, then the manifest order", %{tmp_dir: tmp_dir} do
+      manifest = """
+      <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+      <item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>
+      <item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/>
+      <item id="c3" href="c3.xhtml" media-type="application/xhtml+xml"/>
+      <item id="appendix" href="appendix.xhtml" media-type="application/xhtml+xml"/>
+      """
+
+      spine = ~s(<spine><itemref idref="c3"/><itemref idref="c1"/><itemref idref="c2"/></spine>)
+
+      result = parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, spine))
+
+      assert Enum.map(result.pages, & &1.id) == ~w(c3 c1 c2 notes appendix)
+    end
+
+    @tag :tmp_dir
+    test "resources keep the manifest order", %{tmp_dir: tmp_dir} do
+      manifest = """
+      <item id="p" href="p.xhtml" media-type="application/xhtml+xml"/>
+      <item id="i1" href="1.png" media-type="image/png"/>
+      <item id="i2" href="2.jpg" media-type="image/jpeg"/>
+      <item id="i3" href="3.png" media-type="image/png"/>
+      <item id="s1" href="1.css" media-type="text/css"/>
+      <item id="s2" href="2.css" media-type="text/css"/>
+      """
+
+      spine = ~s(<spine><itemref idref="p"/></spine>)
+
+      result = parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, spine))
+
+      assert Enum.map(result.images, & &1.id) == ~w(i1 i2 i3)
+      assert Enum.map(result.styles, & &1.id) == ~w(s1 s2)
+    end
+
+    @tag :tmp_dir
+    test "keeps the first value of a repeated metadata element", %{tmp_dir: tmp_dir} do
+      metadata = """
+      <dc:title>Main Title</dc:title>
+      <dc:title>A Subtitle</dc:title>
+      <dc:creator>First Author</dc:creator>
+      <dc:creator>Second Author</dc:creator>
+      <dc:subject>Fiction</dc:subject>
+      <dc:subject>Whales</dc:subject>
+      """
+
+      result = parse_package(tmp_dir, package(metadata, "", "<spine/>"))
+
+      assert result.title == "Main Title"
+      assert result.creator == "First Author"
+      assert result.subject == "Fiction"
+    end
+
+    @tag :tmp_dir
+    test "uses the identifier referenced by unique-identifier", %{tmp_dir: tmp_dir} do
+      package = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="uid" version="3.0">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:identifier id="isbn">urn:isbn:9780000000000</dc:identifier>
+          <dc:identifier id="uid">urn:uuid:the-unique-one</dc:identifier>
+          <dc:identifier id="doi">doi:10.1000/182</dc:identifier>
+          <dc:title>T</dc:title>
+          <dc:language>en</dc:language>
+        </metadata>
+        <manifest/>
+        <spine/>
+      </package>
+      """
+
+      assert parse_package(tmp_dir, package).identifier == "urn:uuid:the-unique-one"
+    end
+
+    @tag :tmp_dir
+    test "ignores empty metadata elements", %{tmp_dir: tmp_dir} do
+      metadata = """
+      <dc:title>T</dc:title>
+      <dc:description></dc:description>
+      <dc:rights/>
+      <dc:publisher>ACME</dc:publisher>
+      """
+
+      result = parse_package(tmp_dir, package(metadata, "", "<spine/>"))
+
+      assert result.description == nil
+      assert result.rights == nil
+      assert result.publisher == "ACME"
+    end
+
+    @tag :tmp_dir
+    test "reads the whole text of a metadata element", %{tmp_dir: tmp_dir} do
+      metadata = """
+      <dc:title>
+        Tom <![CDATA[&]]> Jerry
+      </dc:title>
+      <dc:publisher>Simon &amp; Schuster</dc:publisher>
+      """
+
+      result = parse_package(tmp_dir, package(metadata, "", "<spine/>"))
+
+      assert result.title == "Tom & Jerry"
+      assert result.publisher == "Simon & Schuster"
+    end
+
+    @tag :tmp_dir
+    test "loads the content of items with percent-encoded hrefs", %{tmp_dir: tmp_dir} do
+      manifest = ~s(<item id="p" href="my%20page.xhtml" media-type="application/xhtml+xml"/>)
+      spine = ~s(<spine><itemref idref="p"/></spine>)
+
+      result =
+        parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, spine), [
+          {"my page.xhtml", "PAGE"}
+        ])
+
+      assert [%BUPE.Item{href: "my%20page.xhtml", content: "PAGE"}] = result.pages
+    end
+
+    @tag :tmp_dir
+    test "finds the navigation document of any EPUB 3 revision", %{tmp_dir: tmp_dir} do
+      manifest = """
+      <item id="p" href="p.xhtml" media-type="application/xhtml+xml"/>
+      <item id="toc" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+      """
+
+      spine = ~s(<spine><itemref idref="p"/></spine>)
+
+      result =
+        parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, spine, "3.1"), [
+          {"toc.xhtml", "NAV"}
+        ])
+
+      assert [%BUPE.Item{id: "toc", content: "NAV"}] = result.toc
+    end
+
+    @tag :tmp_dir
+    test "parses an EPUB 2 package whose spine does not name the NCX", %{tmp_dir: tmp_dir} do
+      manifest = ~s(<item id="p" href="p.xhtml" media-type="application/xhtml+xml"/>)
+      spine = ~s(<spine><itemref idref="p"/></spine>)
+
+      result = parse_package(tmp_dir, package("<dc:title>T</dc:title>", manifest, spine, "2.0"))
+
+      assert result.toc == []
+      assert [%BUPE.Item{id: "p"}] = result.pages
+    end
+  end
+
   describe "build/3" do
     @tag :tmp_dir
     test "build epub document version 3", %{tmp_dir: tmp_dir} do
