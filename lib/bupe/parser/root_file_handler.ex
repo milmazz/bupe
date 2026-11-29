@@ -32,7 +32,8 @@ defmodule BUPE.Parser.RootFileHandler do
   # * `parent` - the package section being read (`metadata`, `manifest` or `spine`)
   # * `items` and `spine` - manifest items and spine references, newest first
   # * `ncx` - manifest items holding an EPUB 2 table of contents
-  # * `field` - the metadata element being read, as `{key, id, text}`
+  # * `field` - the metadata element being read, as `{key, id, text, depth}`,
+  #   where `depth` counts the child elements still open inside it
   # * `seen` - metadata keys already read from the document
   def handle_event(:start_document, _prolog, %BUPE.Config{} = config) do
     state = %{
@@ -51,6 +52,13 @@ defmodule BUPE.Parser.RootFileHandler do
   def handle_event(:end_document, _data, state), do: {:ok, state.config}
 
   # START ELEMENT
+  #
+  # A metadata element should hold only text. When it holds a child element,
+  # the text of the child and the text after it still belong to the value.
+  def handle_event(:start_element, _element, %{field: {key, id, text, depth}} = state) do
+    {:ok, %{state | field: {key, id, text, depth + 1}}}
+  end
+
   def handle_event(:start_element, {"package", attributes}, state) do
     attributes =
       attributes
@@ -77,16 +85,17 @@ defmodule BUPE.Parser.RootFileHandler do
         %{parent: "metadata"} = state
       )
       when dcterm in @dcterms do
-    {:ok, %{state | field: {String.to_atom(dcterm), attribute(attributes, "id"), []}}}
+    {:ok, %{state | field: {String.to_atom(dcterm), attribute(attributes, "id"), [], 0}}}
   end
 
+  # A `meta` with `refines` describes another element (the file-as form of an
+  # author, the source of a single identifier), not the publication.
   def handle_event(:start_element, {"meta", attributes}, %{parent: "metadata"} = state) do
-    case attribute(attributes, "property") do
-      "dcterms:" <> dcterm when dcterm in @meta_dcterms ->
-        {:ok, %{state | field: {String.to_atom(dcterm), nil, []}}}
-
-      _ ->
-        {:ok, state}
+    with nil <- attribute(attributes, "refines"),
+         "dcterms:" <> dcterm when dcterm in @meta_dcterms <- attribute(attributes, "property") do
+      {:ok, %{state | field: {String.to_atom(dcterm), nil, [], 0}}}
+    else
+      _ -> {:ok, state}
     end
   end
 
@@ -122,10 +131,14 @@ defmodule BUPE.Parser.RootFileHandler do
   end
 
   # END ELEMENT
-  def handle_event(:end_element, _name, %{field: {key, id, text}} = state) do
+  def handle_event(:end_element, _name, %{field: {key, id, text, 0}} = state) do
     value = text |> IO.iodata_to_binary() |> String.trim()
 
     {:ok, put_metadata(%{state | field: nil}, key, id, value)}
+  end
+
+  def handle_event(:end_element, _name, %{field: {key, id, text, depth}} = state) do
+    {:ok, %{state | field: {key, id, text, depth - 1}}}
   end
 
   def handle_event(:end_element, "spine", %{parent: "spine"} = state) do
@@ -156,9 +169,9 @@ defmodule BUPE.Parser.RootFileHandler do
   #
   # The text of an element can arrive in several events (for example around a
   # CDATA section), so it is collected until the element ends.
-  def handle_event(event, chars, %{field: {key, id, text}} = state)
+  def handle_event(event, chars, %{field: {key, id, text, depth}} = state)
       when event in [:characters, :cdata] do
-    {:ok, %{state | field: {key, id, [text, chars]}}}
+    {:ok, %{state | field: {key, id, [text, chars], depth}}}
   end
 
   def handle_event(_, _, state) do
@@ -170,14 +183,19 @@ defmodule BUPE.Parser.RootFileHandler do
     Enum.find_value(attributes, fn {k, v} -> if k == name, do: v end)
   end
 
-  defp epub3?(%{version: "3" <> _}), do: true
+  defp epub3?(%{version: "3"}), do: true
+  defp epub3?(%{version: "3." <> _}), do: true
   defp epub3?(_config), do: false
 
   # In EPUB 2 the table of contents is the NCX named by the spine `toc`
   # attribute. EPUB 3 uses the manifest item carrying the `nav` property.
+  #
+  # Some EPUB 2 packages leave `toc` out; the NCX is then taken from the
+  # manifest, as long as there is only one to choose from.
   defp legacy_toc(%{config: config} = state, attributes) do
     toc_id = attribute(attributes, "toc")
-    ncx = toc_id && Enum.find(state.ncx, &(Map.get(&1, :id) == toc_id))
+    named = toc_id && Enum.find(state.ncx, &(Map.get(&1, :id) == toc_id))
+    ncx = named || only_ncx(state.ncx)
 
     if ncx && not epub3?(config) do
       struct(config, %{toc: [ncx]})
@@ -185,6 +203,9 @@ defmodule BUPE.Parser.RootFileHandler do
       config
     end
   end
+
+  defp only_ncx([ncx]), do: ncx
+  defp only_ncx(_none_or_several), do: nil
 
   defp put_metadata(state, _key, _id, ""), do: state
 
