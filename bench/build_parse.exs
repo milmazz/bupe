@@ -65,7 +65,13 @@ Benchee.run(
     "build to memory" => fn -> {:ok, _} = BUPE.build(config, output, [:memory]) end,
     "build to file" => fn -> {:ok, _} = BUPE.build(config, output) end,
     "parse binary" => fn -> %BUPE.Config{} = BUPE.parse(epub) end,
-    "parse file" => fn -> %BUPE.Config{} = BUPE.parse(output) end
+    "parse file" => fn -> %BUPE.Config{} = BUPE.parse(output) end,
+    "parse file, content: false" => fn ->
+      %BUPE.Config{} = BUPE.parse(output, content: false)
+    end,
+    "parse binary, content: false" => fn ->
+      %BUPE.Config{} = BUPE.parse(epub, content: false)
+    end
   },
   time: 5,
   memory_time: 1,

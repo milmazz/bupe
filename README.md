@@ -124,7 +124,15 @@ To parse an EPUB file:
 BUPE.parse("Elixir.epub")
 ```
 
-See `BUPE.parse/1` for details.
+By default every page, image, stylesheet, and script comes back with its
+content loaded. When you only need the metadata and the list of resources,
+skip the content:
+
+```elixir
+BUPE.parse("Elixir.epub", content: false)
+```
+
+See `BUPE.parse/2` for details.
 
 [bcp47]: https://www.rfc-editor.org/info/bcp47
 [epub]: https://www.w3.org/publishing/epub3/

@@ -281,6 +281,62 @@ defmodule BUPETest do
     end
   end
 
+  describe "parse/2 with content: false" do
+    defp epub_with_assets(tmp_dir) do
+      tmp_dir
+      |> Path.join("assets.epub")
+      |> build_epub([
+        {"META-INF/container.xml", container_xml("OEBPS/content.opf")},
+        {"OEBPS/content.opf", opf_with_assets()},
+        {"OEBPS/content/page.xhtml", "<html><head><title>Page</title></head></html>"},
+        {"OEBPS/content/style.css", "body { color: #000; }"},
+        {"OEBPS/content/app.js", "console.log('ok');"},
+        {"OEBPS/content/image.png", "PNGDATA"}
+      ])
+    end
+
+    @tag :tmp_dir
+    test "returns the metadata and the items without their content", %{tmp_dir: tmp_dir} do
+      result = tmp_dir |> epub_with_assets() |> BUPE.parse(content: false)
+
+      assert %BUPE.Config{title: "Sample", identifier: "urn:uuid:123", version: "3.0"} = result
+      assert result.nav == [%{idref: "p1"}]
+
+      assert [%BUPE.Item{id: "p1", href: "content/page.xhtml", content: nil}] = result.pages
+      assert [%BUPE.Item{id: "css", media_type: "text/css", content: nil}] = result.styles
+      assert [%BUPE.Item{id: "js", content: nil}] = result.scripts
+      assert [%BUPE.Item{id: "img", content: nil}] = result.images
+    end
+
+    @tag :tmp_dir
+    test "accepts an EPUB held in memory", %{tmp_dir: tmp_dir} do
+      {:ok, {_name, epub}} = BUPE.build(config(), Path.join(tmp_dir, "sample.epub"), [:memory])
+
+      result = BUPE.parse(epub, content: false)
+
+      assert result.title == "Sample"
+      assert [%BUPE.Item{id: "nav", content: nil}] = result.toc
+      assert Enum.all?(result.pages, &is_nil(&1.content))
+    end
+
+    @tag :tmp_dir
+    test "loads the content when the option is true or left out", %{tmp_dir: tmp_dir} do
+      path = epub_with_assets(tmp_dir)
+
+      assert [%BUPE.Item{content: "PNGDATA"}] = BUPE.parse(path, content: true).images
+      assert [%BUPE.Item{content: "PNGDATA"}] = BUPE.parse(path, []).images
+    end
+
+    @tag :tmp_dir
+    test "rejects unknown options", %{tmp_dir: tmp_dir} do
+      path = epub_with_assets(tmp_dir)
+
+      assert_raise ArgumentError, ~r/:contents/, fn ->
+        BUPE.parse(path, contents: false)
+      end
+    end
+  end
+
   describe "parse/1 package document" do
     defp package(metadata, manifest, spine, version \\ "3.0") do
       """

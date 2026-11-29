@@ -3,25 +3,38 @@ defmodule BUPE.Parser do
 
   alias BUPE.Config
 
-  def run(<<0x04034B50::little-size(32), _::binary>> = epub), do: parse(epub)
-
   # Extracting entries from a binary is about twice as fast as extracting them
   # from a file, so the archive is read into memory first. Larger archives,
   # typically those carrying audio or video the parser does not return, are
   # left on disk to keep memory use bounded.
   @in_memory_limit 50 * 1024 * 1024
 
-  @spec run(Path.t()) :: Config.t() | no_return
-  def run(path) when is_binary(path) do
+  @item_fields ~w(pages images styles scripts toc)a
+
+  @spec run(binary(), keyword()) :: Config.t() | no_return
+  def run(epub, options \\ [])
+
+  def run(<<0x04034B50::little-size(32), _::binary>> = epub, options) do
+    parse(epub, validate_options!(options))
+  end
+
+  def run(path, options) when is_binary(path) do
+    options = validate_options!(options)
     path = Path.expand(path)
 
     with :ok <- check_file(path),
          :ok <- check_extension(path) do
-      path |> load() |> parse()
+      path |> load(options[:content]) |> parse(options)
     end
   end
 
-  defp load(path) do
+  defp validate_options!(options), do: Keyword.validate!(options, content: true)
+
+  # Without the content only three small entries are read, so the archive
+  # stays on disk whatever its size.
+  defp load(path, false), do: String.to_charlist(path)
+
+  defp load(path, _content) do
     case File.stat(path) do
       {:ok, %File.Stat{type: :regular, size: size}} when size <= @in_memory_limit ->
         File.read!(path)
@@ -31,21 +44,23 @@ defmodule BUPE.Parser do
     end
   end
 
-  defp parse(epub) do
+  defp parse(epub, options) do
     with :ok <- check_mimetype(epub),
          {:ok, root_file} <- find_rootfile(epub),
          {:ok, config} <- parse_root_file(epub, root_file) do
-      item_contents = ~w(pages images styles scripts toc)a
+      items =
+        Map.new(@item_fields, fn field ->
+          {field, load_items(epub, root_file, Map.get(config, field) || [], options[:content])}
+        end)
 
-      content =
-        Map.new(
-          item_contents,
-          &{&1, extract_item_content(epub, root_file, Map.get(config, &1) || [])}
-        )
-
-      struct(config, content)
+      struct(config, items)
     end
   end
+
+  defp load_items(_epub, _root_file, items, false), do: Enum.map(items, &struct(BUPE.Item, &1))
+
+  defp load_items(epub, root_file, items, _content),
+    do: extract_item_content(epub, root_file, items)
 
   defp extract_item_content(epub, root_file, items) do
     root_dir = Path.dirname(root_file)

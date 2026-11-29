@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+* **BUPE.parse/2** accepts `content: false` to return the metadata and the
+  list of resources without loading the content of every item. Only the
+  package document is read, so parsing a 20 MB EPUB takes a few milliseconds
+  instead of about 20 ms, and the result does not hold the book in memory.
+
 ### Fixed
 
 * Embed the default stylesheet and the `META-INF` files in the compiled

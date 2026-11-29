@@ -46,15 +46,31 @@ defmodule BUPE do
   defdelegate build(config, output, options \\ []), to: BUPE.Builder, as: :run
 
   @doc ~S"""
-  Parses an EPUB file into BUPE data structures.
+  Parses an EPUB into a `BUPE.Config` struct.
 
-  The parser conforms to [EPUB 3][epub] and aims to be compatible with EPUB 2.
+  The EPUB can be given as the path to an `.epub` file or as a binary holding
+  the archive. The parser conforms to [EPUB 3][epub] and aims to be compatible
+  with EPUB 2.
 
-  ## Example
+  The pages, images, stylesheets, scripts, and table of contents are returned
+  as `BUPE.Item` structs, with pages in reading order.
+
+  ## Options
+
+  * `:content` - Whether to load the content of every item into its `content`
+    field. Set it to `false` when only the metadata and the list of resources
+    are needed, for instance to index a library: far less of the archive is
+    read, and the result does not hold the whole book in memory.
+    Default: `true`.
+
+  ## Examples
 
       BUPE.parse("sample.epub")
 
+      BUPE.parse("sample.epub", content: false)
+
   [epub]: https://idpf.org/epub/301/spec/epub-overview.html
   """
-  defdelegate parse(epub_file), to: BUPE.Parser, as: :run
+  @spec parse(Path.t() | binary(), keyword()) :: BUPE.Config.t() | no_return()
+  defdelegate parse(epub_file, options \\ []), to: BUPE.Parser, as: :run
 end
