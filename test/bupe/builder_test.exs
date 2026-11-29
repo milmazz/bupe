@@ -386,7 +386,7 @@ defmodule BUPE.BuilderTest do
       "100%.xhtml",
       "a&b.xhtml",
       "it's.xhtml",
-      "q?x.xhtml"
+      "semi;colon.xhtml"
     ]
 
     @tag :tmp_dir
@@ -400,7 +400,7 @@ defmodule BUPE.BuilderTest do
       files = files_of(epub)
 
       for document <- ~w(OEBPS/content.opf OEBPS/nav.xhtml OEBPS/toc.ncx),
-          encoded <- ~w(my%20page hash%23tag 100%25 a%26b it%27s q%3Fx) do
+          encoded <- ~w(my%20page hash%23tag 100%25 a%26b it%27s semi%3Bcolon) do
         assert files[document] =~ ~s("content/#{encoded}.xhtml"),
                "expected #{document} to reference content/#{encoded}.xhtml"
       end
@@ -474,6 +474,68 @@ defmodule BUPE.BuilderTest do
 
     assert opf =~ ~s(href="content/picture.webp" media-type="image/webp")
     assert opf =~ ~s(href="content/bitmap.bmp" media-type="image/bmp")
+  end
+
+  describe "file names the container format does not allow" do
+    # The check runs before any file is read, so these need not exist.
+    @forbidden [
+      {"a quotation mark", "a\"b.xhtml"},
+      {"an asterisk", "a*b.xhtml"},
+      {"a colon", "a:b.xhtml"},
+      {"a less-than sign", "a<b.xhtml"},
+      {"a greater-than sign", "a>b.xhtml"},
+      {"a question mark", "a?b.xhtml"},
+      {"a backslash", "a\\b.xhtml"},
+      {"a vertical line", "a|b.xhtml"},
+      {"a control character", "a\u0001b.xhtml"},
+      {"DEL", "a\u007Fb.xhtml"},
+      {"a C1 control character", "a\u0085b.xhtml"},
+      {"a private use character", "ab.xhtml"},
+      {"a noncharacter", "a﷐b.xhtml"},
+      {"a character from the specials block", "a￰b.xhtml"},
+      {"a tag character", "a\u{E0001}b.xhtml"},
+      {"a supplementary private use character", "a\u{F0000}b.xhtml"}
+    ]
+
+    for {label, name} <- @forbidden do
+      test "raises for a page whose name has #{label}" do
+        config = %{config() | pages: [Path.join("/no/such/dir", unquote(name))]}
+
+        assert_raise ArgumentError, ~r/not allowed in an EPUB/, fn ->
+          BUPE.build(config, "unused.epub", [:memory])
+        end
+      end
+    end
+
+    test "raises for stylesheets, scripts, images and the logo too" do
+      for field <- [:styles, :scripts, :images] do
+        config = Map.put(config(), field, ["/no/such/dir/a?b.css"])
+
+        assert_raise ArgumentError, ~r/a\?b\.css/, fn ->
+          BUPE.build(config, "unused.epub", [:memory])
+        end
+      end
+
+      assert_raise ArgumentError, ~r/a\?b\.png/, fn ->
+        BUPE.build(%{config() | logo: "/no/such/dir/a?b.png"}, "unused.epub", [:memory])
+      end
+    end
+
+    test "raises for a name ending with a full stop" do
+      config = %{config() | images: ["/no/such/dir/picture."]}
+
+      assert_raise ArgumentError, ~r/not allowed in an EPUB/, fn ->
+        BUPE.build(config, "unused.epub", [:memory])
+      end
+    end
+
+    test "names every offending file" do
+      config = %{config() | images: ["/no/such/dir/a?b.png", "/no/such/dir/c*d.png"]}
+
+      assert_raise ArgumentError, ~r/a\?b\.png.*c\*d\.png/, fn ->
+        BUPE.build(config, "unused.epub", [:memory])
+      end
+    end
   end
 
   describe "files that would share a name in the archive" do

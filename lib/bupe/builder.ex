@@ -45,6 +45,7 @@ defmodule BUPE.Builder do
       config
       |> modified_date()
       |> normalize_assets()
+      |> check_file_names()
       |> check_duplicate_file_names()
       |> check_identifier()
       |> check_files_extension()
@@ -136,17 +137,20 @@ defmodule BUPE.Builder do
     end
   end
 
-  defp generate_content(%{details: details} = config) do
-    sources =
-      Enum.concat([
-        details.pages,
-        details.styles,
-        details.scripts,
-        details.images,
-        logo_asset(details.logo)
-      ])
+  # Every file of the config that is copied into the archive.
+  defp sources(config) do
+    Enum.concat([
+      config.pages,
+      config.styles,
+      config.scripts,
+      config.images,
+      logo_asset(config.logo)
+    ])
+  end
 
-    sources
+  defp generate_content(%{details: details} = config) do
+    details
+    |> sources()
     |> Enum.map(fn source ->
       content = File.read!(source.href)
 
@@ -221,6 +225,44 @@ defmodule BUPE.Builder do
 
   defp check_identifier(config), do: config
 
+  # The container format (OCF) keeps some characters out of file names, mostly
+  # the ones a file system or a URL gives a meaning to. A reading system may
+  # refuse an archive that has them, and EPUBCheck reports it (PKG-009).
+  defp check_file_names(config) do
+    forbidden =
+      config
+      |> sources()
+      |> Enum.map(&Path.basename(&1.href))
+      |> Enum.filter(&forbidden_file_name?/1)
+      |> Enum.uniq()
+
+    if forbidden != [] do
+      raise ArgumentError,
+            ~s(a file name must not contain " * : < > ? \\ |, a control or private use ) <>
+              "character, or end with a full stop; not allowed in an EPUB: " <>
+              Enum.map_join(forbidden, ", ", &inspect/1)
+    end
+
+    config
+  end
+
+  defp forbidden_file_name?(name) do
+    String.ends_with?(name, ".") or
+      name |> String.to_charlist() |> Enum.any?(&forbidden_character?/1)
+  end
+
+  defp forbidden_character?(char) when char in ~c("*:<>?\\|), do: true
+  # C0 controls, then DEL and the C1 controls
+  defp forbidden_character?(char) when char <= 0x1F or char in 0x7F..0x9F, do: true
+  # Private use area, the noncharacters U+FDD0 to U+FDEF, and the specials
+  defp forbidden_character?(char) when char in 0xE000..0xF8FF, do: true
+  defp forbidden_character?(char) when char in 0xFDD0..0xFDEF, do: true
+  defp forbidden_character?(char) when char in 0xFFF0..0xFFFF, do: true
+  # Tags and variation selectors supplement, and both supplementary private
+  # use areas, which run to the last code point
+  defp forbidden_character?(char) when char in 0xE0000..0xE0FFF or char >= 0xF0000, do: true
+  defp forbidden_character?(_char), do: false
+
   # Every file is stored as `OEBPS/content/<base name>`, so two sources sharing
   # a base name would overwrite each other inside the archive. Names differing
   # only by letter case count as the same: the container format requires names
@@ -228,8 +270,8 @@ defmodule BUPE.Builder do
   # unpacked on a case-insensitive file system.
   defp check_duplicate_file_names(config) do
     duplicates =
-      [config.pages, config.styles, config.scripts, config.images, logo_asset(config.logo)]
-      |> Enum.concat()
+      config
+      |> sources()
       |> Enum.map(&Path.basename(&1.href))
       |> Enum.group_by(&(&1 |> String.normalize(:nfc) |> String.downcase()))
       |> Enum.flat_map(fn
