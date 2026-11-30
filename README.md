@@ -18,7 +18,7 @@ First, add `:bupe` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:bupe, "~> 0.9"}
+    {:bupe, "~> 0.10"}
   ]
 end
 ```
