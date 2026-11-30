@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v0.10.0 (2026-11-29)
 
 ### Added
 
@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Parser: use the NCX of an EPUB 2 package whose spine does not name it,
   when the manifest holds exactly one. `toc` used to be empty.
 * Parser: treat only `version="3"` and `version="3.x"` as EPUB 3.
+* Parser: read package documents that bind the OPF or the Dublin Core
+  namespace to another prefix, such as `<opf:package>`. They used to parse to
+  an empty result without an error.
 * Builder: percent-encode the `href` of every file in the package document,
   the navigation document, the NCX, and the title page. A page named
   `my page.xhtml`, `chapter#1.xhtml` or `100%.xhtml` used to produce an EPUB
@@ -56,9 +59,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   EPUB was built with the duplicate, which is not valid. An `id` BUPE does
   not use in a given EPUB stays available, such as `cover` with
   `cover: false`.
-* Parser: read package documents that bind the OPF or the Dublin Core
-  namespace to another prefix, such as `<opf:package>`. They used to parse to
-  an empty result without an error.
 * Builder: return the reason the file system gave, such as `{:error, :eacces}`,
   when the output cannot be written, instead of the crash report of `:zip`.
 * CLI: print usage errors to the standard error. They went to the standard
